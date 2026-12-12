@@ -92,6 +92,7 @@ class CheckpointTests(unittest.TestCase):
                          "entry_time": (date + timedelta(seconds=2)).isoformat(),
                          "exit_time": (date + timedelta(seconds=302)).isoformat(),
                          "source_manifest_sha256": "a" * 64, "quote_book_ordinal": "1", "quote_generation": "1",
+                         "features": [0.0] * 7,
                          "depth_up": i != 1, "long_depth_bps": -1 if i == 1 else 1})
         with tempfile.TemporaryDirectory() as directory:
             result = Path(directory)
@@ -105,8 +106,15 @@ class CheckpointTests(unittest.TestCase):
                                    "checkpoint_days": 7, "capture": {"status": "COMPLETE"}}}]}
             data = json.dumps(dataset).encode()
             (result / "dataset.json").write_bytes(data)
+            def metrics():
+                return {name: {"log_loss": 0.6931471805599453, "brier": 0.25, "rows": 1,
+                               "positive": 1, "negative": 0, "nonoverlapping_episodes": 1}
+                        for name in ("null", *auditor.VARIANTS)}
             report = {"dataset_manifest_sha256": auditor.sha(data), "rows": 3,
-                      "effective_episodes": 3, "effective_days": 2, "effective_positive": 2, "folds": []}
+                      "effective_episodes": 3, "effective_days": 2, "effective_positive": 2, "folds": [],
+                      "oof_all_metrics": metrics(), "oof_effective_metrics": metrics(),
+                      "calibration": {name: {"fit_rows": 1, "later_oof_rows": 0, "later_count_gate": False}
+                                      for name in auditor.MODELS}}
             for fold in range(4):
                 day = start + timedelta(days=fold + 3)
                 cutoff = day - timedelta(minutes=6)
@@ -122,9 +130,24 @@ class CheckpointTests(unittest.TestCase):
                                         "train_max_exit": train[-1]["exit_time"], "validation_rows": len(valid),
                                         "effective_validation_rows": len(valid), "status": "SCORED" if valid else
                                         "UNAVAILABLE_EMPTY_VALIDATION_OR_SINGLE_CLASS_TRAINING"})
+            report["folds"][0].update(
+                coefficients={name: [0.0] * 8 for name in auditor.VARIANTS},
+                fold_transforms={name: {"mean": [0.0] * 7, "scale": [1.0] * 7, "excluded": excluded}
+                                 for name, excluded in auditor.VARIANTS.items()},
+                metrics=metrics(), effective_null_minus_model_log_loss={name: 0 for name in auditor.VARIANTS})
             target = result / "report.json"
             target.write_text(json.dumps(report))
             auditor.audit(result)
+            report["oof_all_metrics"]["lambda_1"]["log_loss"] = 0.01
+            target.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "metric mismatch"):
+                auditor.audit(result)
+            report["oof_all_metrics"] = metrics()
+            report["folds"][0]["fold_transforms"]["lambda_1"]["mean"][0] = 1.0
+            target.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "training mean"):
+                auditor.audit(result)
+            report["folds"][0]["fold_transforms"]["lambda_1"]["mean"][0] = 0.0
             report["folds"][0]["train_membership_sha256"] = auditor.membership(rows)
             target.write_text(json.dumps(report))
             with self.assertRaisesRegex(ValueError, "fold membership"):

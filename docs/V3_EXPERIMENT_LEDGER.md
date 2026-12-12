@@ -4,6 +4,8 @@ V3-002 is prospectively registered in [Later V3 development](V3_LATER_DEVELOPMEN
 
 **2026-12-12 pre-checkpoint engineering audit.** The initial archive worker generated V3 rows as a side effect of replay parity. The production root had no completed/archive-indexed run when this was found. Its replacement performs V0-only parity and emits no research output. The exporter now gates label creation on the registered UTC calendar, and a checkpoint opening plan binds the complete available archive inventory and executable hashes before export. Archive release validates the complete source inventory before its first unlink. Synthetic incidents cover corrupt bytes, out-of-scope paths, repeat release, low-disk shutdown and restart thresholds. No later outcomes were opened and no model, cost or statistical criterion changed.
 
+**2026-12-12 pre-checkpoint score reconstruction.** The development report retains each fold's transformations, model and ablation coefficients, and any diagnostic calibration fit. An independent audit recomputes the training-only transforms and OOF metrics and checks that calibration counts, cutoff and reliability buckets match the registered split. This adds verification evidence without changing the target, fitting procedure, model set, costs or promotion criteria.
+
 Created 2026-10-02 before V3 modelling outcomes. The accepted V0/V1/V2 tape is exposed development data. Every completed experiment, including losing/failed runs, must be appended with commit, dataset hash, schema, target, exact folds/purge/embargo, model, parameters, primary and secondary metrics, fixed costs, result and disposition.
 
 | ID | Predeclared experiment | Status |

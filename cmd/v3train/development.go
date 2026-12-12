@@ -104,18 +104,25 @@ func joinDevelopment(inputs []inputRows, start, end time.Time) ([]v3.Row, []deve
 
 type dailyFit struct {
 	v3.Fold
-	TrainRows                int                   `json:"train_rows"`
-	TrainPositive            int                   `json:"train_positive"`
-	TrainSHA                 string                `json:"train_membership_sha256"`
-	TrainMaxExit             time.Time             `json:"train_max_exit,omitempty"`
-	ValidationRows           int                   `json:"validation_rows"`
-	ValidationSHA            string                `json:"validation_membership_sha256"`
-	EffectiveRows            int                   `json:"effective_validation_rows"`
-	Status                   string                `json:"status"`
-	Metrics                  map[string]v3.Metrics `json:"metrics,omitempty"`
-	EffectiveNullImprovement map[string]float64    `json:"effective_null_minus_model_log_loss,omitempty"`
-	Coefficients             map[string][8]float64 `json:"coefficients,omitempty"`
-	Controls                 map[string]control    `json:"effective_cost_controls_20_plus_5,omitempty"`
+	TrainRows                int                      `json:"train_rows"`
+	TrainPositive            int                      `json:"train_positive"`
+	TrainSHA                 string                   `json:"train_membership_sha256"`
+	TrainMaxExit             time.Time                `json:"train_max_exit,omitempty"`
+	ValidationRows           int                      `json:"validation_rows"`
+	ValidationSHA            string                   `json:"validation_membership_sha256"`
+	EffectiveRows            int                      `json:"effective_validation_rows"`
+	Status                   string                   `json:"status"`
+	Metrics                  map[string]v3.Metrics    `json:"metrics,omitempty"`
+	EffectiveNullImprovement map[string]float64       `json:"effective_null_minus_model_log_loss,omitempty"`
+	Coefficients             map[string][8]float64    `json:"coefficients,omitempty"`
+	Transforms               map[string]foldTransform `json:"fold_transforms,omitempty"`
+	Controls                 map[string]control       `json:"effective_cost_controls_20_plus_5,omitempty"`
+}
+
+type foldTransform struct {
+	Mean     [7]float64 `json:"mean"`
+	Scale    [7]float64 `json:"scale"`
+	Excluded int        `json:"excluded"`
 }
 
 func membershipSHA(rows []v3.Row) string {
@@ -132,6 +139,7 @@ type calibrationCheck struct {
 	LaterOOF int                 `json:"later_oof_rows"`
 	Eligible bool                `json:"later_count_gate"`
 	FitUntil time.Time           `json:"fit_until,omitempty"`
+	Model    *v3.Platt           `json:"experimental_model,omitempty"`
 	Buckets  []reliabilityBucket `json:"experimental_reliability_buckets,omitempty"`
 	ECE      *float64            `json:"experimental_ece,omitempty"`
 }
@@ -276,6 +284,7 @@ func fitDevelopment(rows []v3.Row, folds []v3.Fold, calibrationStart time.Time) 
 		}
 		scores := map[string][]float64{"null": predict(val, func(v3.Row) float64 { return null })}
 		daily.Coefficients = map[string][8]float64{}
+		daily.Transforms = map[string]foldTransform{}
 		for _, lambda := range []float64{1, 10} {
 			name := fmt.Sprintf("lambda_%g", lambda)
 			standardizer, beta, err := v3.FitLogisticFold(train, fold.ValidationStart, lambda, -1)
@@ -283,6 +292,7 @@ func fitDevelopment(rows []v3.Row, folds []v3.Fold, calibrationStart time.Time) 
 				return result, fmt.Errorf("fold %d %s: %w", fold.Index, name, err)
 			}
 			daily.Coefficients[name] = beta
+			daily.Transforms[name] = foldTransform{standardizer.Mean, standardizer.Scale, -1}
 			scores[name] = predict(val, func(r v3.Row) float64 { return v3.Score(beta, standardizer, r, -1) })
 			for i, row := range val {
 				oof[name] = append(oof[name], v3.OOFPrediction{RunID: row.RunID,
@@ -295,7 +305,10 @@ func fitDevelopment(rows []v3.Row, folds []v3.Fold, calibrationStart time.Time) 
 				if err != nil {
 					return result, fmt.Errorf("fold %d %s ablation %s: %w", fold.Index, name, v3.FeatureNames[excluded], err)
 				}
-				scores[name+"_without_"+v3.FeatureNames[excluded]] = predict(val, func(r v3.Row) float64 {
+				variant := name + "_without_" + v3.FeatureNames[excluded]
+				daily.Coefficients[variant] = b
+				daily.Transforms[variant] = foldTransform{s.Mean, s.Scale, excluded}
+				scores[variant] = predict(val, func(r v3.Row) float64 {
 					return v3.Score(b, s, r, excluded)
 				})
 			}
@@ -392,6 +405,7 @@ func checkCalibration(oof []v3.OOFPrediction, boundary time.Time) calibrationChe
 		return result
 	}
 	result.FitUntil = p.FitUntil
+	result.Model = &p
 	var selected []v3.OOFPrediction
 	var lastExit time.Time
 	for _, pred := range later {
