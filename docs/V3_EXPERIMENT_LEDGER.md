@@ -1,5 +1,7 @@
 # V3 experiment ledger
 
+V3-002 is prospectively registered in [Later V3 development](V3_LATER_DEVELOPMENT.md). It repeats the fixed depth-direction hypothesis with both registered logistic penalties, their six ablations and the same earlier-training-only null. The seven- and 40-day UTC checkpoints, cost scenarios, boundaries, and reporting rules were defined before opening any new development outcomes. Status is collecting. No performance results yet.
+
 Created 2026-10-02 before V3 modelling outcomes. The accepted V0/V1/V2 tape is exposed development data. Every completed experiment, including losing/failed runs, must be appended with commit, dataset hash, schema, target, exact folds/purge/embargo, model, parameters, primary and secondary metrics, fixed costs, result and disposition.
 
 | ID | Predeclared experiment | Status |

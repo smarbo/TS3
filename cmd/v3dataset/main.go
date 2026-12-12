@@ -17,10 +17,14 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"time"
 
 	"ts3/internal/domain"
 	"ts3/internal/processor"
+	"ts3/internal/progress"
 	"ts3/internal/record"
+	"ts3/internal/soakreport"
+	"ts3/internal/source/kraken"
 	"ts3/internal/source/replay"
 	"ts3/internal/v1"
 	"ts3/internal/v2"
@@ -28,28 +32,29 @@ import (
 )
 
 type report struct {
-	SchemaVersion        int            `json:"schema_version"`
-	SourceRunID          string         `json:"source_run_id"`
-	SourceManifestSHA    string         `json:"source_manifest_sha256"`
-	AnalysisRevision     string         `json:"analysis_revision"`
-	GoVersion            string         `json:"go_version"`
-	Input                record.Report  `json:"input"`
-	ProcessedOrdinal     uint64         `json:"processed_ordinal,string"`
-	FullCommittedPrefix  bool           `json:"full_committed_prefix"`
-	V0NormalizedSHA      string         `json:"v0_normalized_sha256"`
-	V0StateSHA           string         `json:"v0_state_sha256"`
-	V1IntentSHA          string         `json:"v1_intent_sha256"`
-	V2IntentSHA          string         `json:"v2_intent_sha256"`
-	V1Research           v1.Report      `json:"v1_research"`
-	FeatureSchema        string         `json:"feature_schema"`
-	TargetVersion        string         `json:"target_version"`
-	Rows                 int            `json:"rows"`
-	PairedButUnavailable int            `json:"paired_but_feature_unavailable"`
-	DepthUp              int            `json:"depth_up"`
-	DepthNonpositive     int            `json:"depth_nonpositive"`
-	LongNetPositive      int            `json:"long_net_positive"`
-	Regimes              map[string]int `json:"regimes"`
-	DatasetSHA           string         `json:"dataset_sha256"`
+	SchemaVersion        int                `json:"schema_version"`
+	SourceRunID          string             `json:"source_run_id"`
+	SourceManifestSHA    string             `json:"source_manifest_sha256"`
+	AnalysisRevision     string             `json:"analysis_revision"`
+	GoVersion            string             `json:"go_version"`
+	Input                record.Report      `json:"input"`
+	ProcessedOrdinal     uint64             `json:"processed_ordinal,string"`
+	FullCommittedPrefix  bool               `json:"full_committed_prefix"`
+	V0NormalizedSHA      string             `json:"v0_normalized_sha256"`
+	V0StateSHA           string             `json:"v0_state_sha256"`
+	V1IntentSHA          string             `json:"v1_intent_sha256"`
+	V2IntentSHA          string             `json:"v2_intent_sha256"`
+	V1Research           v1.Report          `json:"v1_research"`
+	FeatureSchema        string             `json:"feature_schema"`
+	TargetVersion        string             `json:"target_version"`
+	Rows                 int                `json:"rows"`
+	PairedButUnavailable int                `json:"paired_but_feature_unavailable"`
+	DepthUp              int                `json:"depth_up"`
+	DepthNonpositive     int                `json:"depth_nonpositive"`
+	LongNetPositive      int                `json:"long_net_positive"`
+	Regimes              map[string]int     `json:"regimes"`
+	DatasetSHA           string             `json:"dataset_sha256"`
+	Development          *v3.DevelopmentRun `json:"development,omitempty"`
 }
 
 func main() {
@@ -103,6 +108,7 @@ func run() error {
 	dir := flag.String("dir", "data", "raw V0 recording directory")
 	runID := flag.String("run", "", "source run ID")
 	out := flag.String("out", "", "new V3 output directory")
+	development := flag.Bool("development", false, "verify a later development run against the live journals and avoid writing duplicate V0 journals")
 	flag.Parse()
 	if *runID == "" || *out == "" || strings.Contains(*out, "..") {
 		return errors.New("-run and a non-traversing -out are required")
@@ -126,6 +132,14 @@ func run() error {
 	if !manifest.Clean || manifest.RunID != *runID {
 		return errors.New("source manifest is not a clean matching run")
 	}
+	var dev *v3.DevelopmentRun
+	if *development {
+		live, err := developmentReport(*dir, manifest)
+		if err != nil {
+			return err
+		}
+		dev = &v3.DevelopmentRun{Capture: live, Days: map[string]v3.DayCounts{}}
+	}
 	src, err := replay.Open(*dir, *runID, false)
 	if err != nil {
 		return err
@@ -134,9 +148,12 @@ func run() error {
 	if err := os.Mkdir(*out, 0755); err != nil {
 		return err
 	}
-	p, err := processor.New(filepath.Join(*out, "v0"), false)
-	if err != nil {
-		return err
+	p := processor.NewHashReplay()
+	if dev == nil {
+		p, err = processor.New(filepath.Join(*out, "v0"), false)
+		if err != nil {
+			return err
+		}
 	}
 	defer p.Close()
 	engine, err := v2.NewEngine(*runID, v2.DefaultConfig())
@@ -151,6 +168,7 @@ func run() error {
 	rows := make([]v3.Row, 0, 1500)
 	unavailable := 0
 	var pairedErr error
+	var firstUsable, lastUsable time.Time
 	research.ObservePaired(func(paired v1.PairedObservation) {
 		if pairedErr != nil {
 			return
@@ -171,6 +189,12 @@ func run() error {
 		} else {
 			unavailable++
 		}
+		if dev != nil {
+			day := paired.Intent.AsOfTime.UTC().Format(time.DateOnly)
+			counts := dev.Days[day]
+			counts.Paired++
+			dev.Days[day] = counts
+		}
 	})
 	hV1, hV2 := sha256.New(), sha256.New()
 	for {
@@ -180,6 +204,15 @@ func run() error {
 		}
 		if err != nil {
 			return err
+		}
+		if dev != nil {
+			if raw.UsableFromTime.Before(lastUsable) {
+				return errors.New("development raw usable times regressed")
+			}
+			if firstUsable.IsZero() {
+				firstUsable = raw.UsableFromTime
+			}
+			lastUsable = raw.UsableFromTime
 		}
 		view, err := p.Apply(raw)
 		if err != nil {
@@ -211,6 +244,15 @@ func run() error {
 		if err := research.AddDecision(intent.Baseline); err != nil {
 			return err
 		}
+		if dev != nil {
+			day := intent.AsOfTime.UTC().Format(time.DateOnly)
+			counts := dev.Days[day]
+			counts.Decisions++
+			if intent.Baseline.Eligible {
+				counts.Eligible++
+			}
+			dev.Days[day] = counts
+		}
 		intents[intent.AsOfOrdinal] = *intent
 	}
 	if pairedErr != nil {
@@ -230,7 +272,23 @@ func run() error {
 	if !full {
 		return errors.New("V3 dataset input is not the full clean committed prefix")
 	}
+	if dev != nil {
+		dev.FirstUsable, dev.LastUsable = firstUsable, lastUsable
+		for name, expected := range map[string]string{"normalized.jsonl": nh, "state.jsonl": sh} {
+			got, err := hashFile(filepath.Join(*dir, *runID, name))
+			if err != nil {
+				return err
+			}
+			if got != expected {
+				return fmt.Errorf("development replay diverges from live %s", name)
+			}
+		}
+	}
 	v1report := research.Finalize()
+	if dev != nil {
+		dev.Censored = v1report.Censored
+		dev.PairedButUnavailable = unavailable
+	}
 	if len(rows)+unavailable != v1report.PairedEpisodes {
 		return fmt.Errorf("paired row reconciliation: %d + %d != %d", len(rows), unavailable, v1report.PairedEpisodes)
 	}
@@ -248,7 +306,7 @@ func run() error {
 		V0StateSHA: sh, V1IntentSHA: hex.EncodeToString(hV1.Sum(nil)),
 		V2IntentSHA: hex.EncodeToString(hV2.Sum(nil)), V1Research: v1report,
 		FeatureSchema: v3.FeatureSchema, TargetVersion: v3.TargetVersion,
-		Rows: len(rows), PairedButUnavailable: unavailable, Regimes: map[string]int{}}
+		Rows: len(rows), PairedButUnavailable: unavailable, Regimes: map[string]int{}, Development: dev}
 	for _, row := range rows {
 		b, err := domain.CanonicalJSON(row)
 		if err != nil {
@@ -288,4 +346,35 @@ func run() error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(*out, "report.json"), append(b, '\n'), 0644)
+}
+
+func developmentReport(dir string, manifest record.Manifest) (soakreport.Report, error) {
+	p := manifest.Provenance
+	if !v3.IsDevelopmentRun(manifest.RunID) || p.SourceEndpoint != kraken.Endpoint ||
+		p.ProductID != kraken.Symbol || strings.Join(p.Channels, ",") != "book:100,heartbeat:auto" ||
+		p.ConfigSHA256 == "" || !v3.RevisionSHA(p.CodeRevision) || manifest.CommittedOrdinal == 0 ||
+		p.AppliedOrdinal != manifest.CommittedOrdinal || p.PublishedOrdinal != manifest.CommittedOrdinal {
+		return soakreport.Report{}, errors.New("development capture provenance or high-water marks invalid")
+	}
+	runDir := filepath.Join(dir, manifest.RunID)
+	b, err := os.ReadFile(filepath.Join(runDir, "run-report.json"))
+	if err != nil {
+		return soakreport.Report{}, err
+	}
+	var live soakreport.Report
+	if err := json.Unmarshal(b, &live); err != nil {
+		return live, err
+	}
+	marks, err := progress.Recover(filepath.Join(runDir, "progress.jsonl"))
+	if err != nil {
+		return live, err
+	}
+	if live.Status != soakreport.Complete || live.RunID != manifest.RunID ||
+		live.CodeRevision != p.CodeRevision || live.SourceEndpoint != p.SourceEndpoint ||
+		live.ConfigSHA256 != p.ConfigSHA256 || live.CommittedOrdinal != manifest.CommittedOrdinal ||
+		live.AppliedOrdinal != manifest.CommittedOrdinal || live.PublishedOrdinal != manifest.CommittedOrdinal ||
+		marks.Applied != manifest.CommittedOrdinal || marks.Published != manifest.CommittedOrdinal {
+		return live, errors.New("development capture report or durable progress does not match complete manifest")
+	}
+	return live, nil
 }

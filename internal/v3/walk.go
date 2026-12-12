@@ -84,19 +84,10 @@ func Nonoverlap(rows []Row) int {
 		return 0
 	}
 	ordered := append([]Row(nil), rows...)
-	sort.Slice(ordered, func(i, j int) bool {
-		return ordered[i].DecisionOrdinal < ordered[j].DecisionOrdinal
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return ordered[i].DecisionTime.Before(ordered[j].DecisionTime)
 	})
-	count := 0
-	var lastExit time.Time
-	for _, row := range ordered {
-		if !lastExit.IsZero() && row.DecisionTime.Before(lastExit) {
-			continue
-		}
-		count++
-		lastExit = row.ExitTime
-	}
-	return count
+	return len(NonoverlapIndices(ordered))
 }
 
 type Metrics struct {

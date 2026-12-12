@@ -10,6 +10,7 @@ import (
 // OOFPrediction is generated on a validation fold only after the model has
 // been trained on earlier, purged observations. Its score is uncalibrated.
 type OOFPrediction struct {
+	RunID           string
 	DecisionOrdinal uint64
 	DecisionTime    time.Time
 	ExitTime        time.Time
@@ -32,7 +33,7 @@ func ValidateOOF(predictions []OOFPrediction) error {
 			!p.TrainMaxExit.Before(p.ValidationStart) || !finite(p.Score) {
 			return errors.New("in-sample or temporally invalid OOF prediction")
 		}
-		if j > 0 && (p.DecisionOrdinal <= predictions[j-1].DecisionOrdinal ||
+		if j > 0 && ((p.RunID == predictions[j-1].RunID && p.DecisionOrdinal <= predictions[j-1].DecisionOrdinal) ||
 			!p.DecisionTime.After(predictions[j-1].DecisionTime) ||
 			p.Fold < predictions[j-1].Fold) {
 			return errors.New("OOF predictions not chronological")
@@ -54,12 +55,16 @@ func FitPlatt(predictions []OOFPrediction, evaluationStart time.Time) (Platt, er
 		return Platt{}, err
 	}
 	positive := 0
+	var lastExit time.Time
 	for _, p := range predictions {
 		if !p.ExitTime.Before(evaluationStart) || !p.DecisionTime.Before(evaluationStart) {
 			return Platt{}, errors.New("calibration uses future or overlapping outcomes")
 		}
 		if p.Label {
 			positive++
+		}
+		if p.ExitTime.After(lastExit) {
+			lastExit = p.ExitTime
 		}
 	}
 	if positive == 0 || positive == len(predictions) {
@@ -96,7 +101,7 @@ func FitPlatt(predictions []OOFPrediction, evaluationStart time.Time) (Platt, er
 			return Platt{}, errors.New("nonfinite calibration fit")
 		}
 		if math.Max(math.Abs(step0), math.Abs(step1)) < 1e-10 {
-			return Platt{Intercept: a, Slope: b, FitUntil: predictions[len(predictions)-1].ExitTime}, nil
+			return Platt{Intercept: a, Slope: b, FitUntil: lastExit}, nil
 		}
 	}
 	return Platt{}, errors.New("calibration fit did not converge")

@@ -1,12 +1,14 @@
 # Project status
 
-Updated: 2026-10-16
+Updated: 2026-12-12
 
 ## Current phase
 
 **V0/V1/V2 engineering milestones are complete; V2 is merged and tagged on `main` at `39f9ee7`. V3 engineering is complete on `v3`; final statistical/economic evidence is blocked by data.** Two independent full dataset exports and corrected trainer repeats agree byte for byte; the public 22-minute V3 shadow smoke and two raw replays have exact V0/V2/V3 parity. The full accepted-tape V3 replay and independent file-level/in-sample audit passed. The one exposed market day is insufficient for calibration, a frozen predictive candidate or final statistical/economic acceptance. The [V3 data assessment](V3_DATA_ASSESSMENT.md), [pre-training design](V3_DESIGN.md), [adversarial review](V3_DESIGN_REVIEW.md), [experiment ledger](V3_EXPERIMENT_LEDGER.md), [research report](V3_RESEARCH_REPORT.md), [walk-forward report](V3_WALK_FORWARD_REPORT.md), [final audit](V3_FINAL_AUDIT.md), and [future sealed-test protocol](V3_SEALED_TEST_PROTOCOL.md) contain the evidence. No predictive or economic edge is claimed. No V4 functionality or trading/account code has been added.
 
 The official V0 source commit is `d26241151331795cf5005ba09d5f176d1efb6b22` on `v0`. The earlier `main` history containing preacceptance V0 was preserved; the acceptance record belongs on `v0` and is merged into `main` under the milestone branch policy. The run report and final manifest both record the exact clean source commit.
+
+The independent methodology audit and prospective V3-002 development schedule are in [Later V3 development](V3_LATER_DEVELOPMENT.md). The public collector is running on `smarbo-elite` from the verified V3 GitHub revision in a separate data root. The accepted September tape's three archived digests matched. No later development results have been opened. Sealed validation remains pending a candidate and a separate subsequent chronology.
 
 ## Implemented
 

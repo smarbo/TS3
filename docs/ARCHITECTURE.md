@@ -4,6 +4,8 @@ Go implementation: V0–V2 are accepted and merged/tagged on `main` at `39f9ee7`
 
 V3 artifact availability is an explicit as-of barrier: `training_end` is the latest actual exit time of any label in the fit, and the artifact binds its source run ID. Shared live/replay inference suppresses model scores for every decision in that run and for any decision at or before `training_end`. An offline artifact cannot be backdated into its own recording. The accepted historical tape supplies chronological out-of-fold development scores, while a later distinct run can exercise the frozen artifact in read-only shadow mode.
 
+V3-002 extends offline evaluation with [independently audited per-run exports and a deterministic UTC chronology](V3_LATER_DEVELOPMENT.md). Capture, feature and outcome state are reset at run boundaries. The combined cohort uses shared UTC fold barriers and retains the source identities and hashes. Its trainer emits a development report without publishing an inference artifact.
+
 ## Flow and dependency direction
 
 ```mermaid

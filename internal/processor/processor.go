@@ -25,6 +25,13 @@ type Processor struct {
 	failed                error
 }
 
+// NewHashReplay uses the same canonical processing path without keeping a
+// second copy of the derived journals. It has no live publication journal.
+func NewHashReplay() *Processor {
+	return &Processor{n: &normalize.Normalizer{}, s: book.New(),
+		normalHash: sha256.New(), stateHash: sha256.New()}
+}
+
 func New(dir string, live bool) (*Processor, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
@@ -41,7 +48,8 @@ func New(dir string, live bool) (*Processor, error) {
 		nf.Close()
 		return nil, err
 	}
-	p := &Processor{n: &normalize.Normalizer{}, s: book.New(), normalized: nf, state: sf, normalHash: sha256.New(), stateHash: sha256.New()}
+	p := NewHashReplay()
+	p.normalized, p.state = nf, sf
 	if live {
 		p.journal, err = progress.Open(filepath.Join(dir, "progress.jsonl"))
 		if err != nil {
@@ -84,8 +92,10 @@ func (p *Processor) Apply(r domain.RawRecord) (book.View, error) {
 			return v, p.fail(err)
 		}
 		b = append(b, '\n')
-		if _, err = p.normalized.Write(b); err != nil {
-			return v, p.fail(err)
+		if p.normalized != nil {
+			if _, err = p.normalized.Write(b); err != nil {
+				return v, p.fail(err)
+			}
 		}
 		_, _ = p.normalHash.Write(b)
 	}
@@ -94,8 +104,10 @@ func (p *Processor) Apply(r domain.RawRecord) (book.View, error) {
 		return v, p.fail(err)
 	}
 	b = append(b, '\n')
-	if _, err = p.state.Write(b); err != nil {
-		return v, p.fail(err)
+	if p.state != nil {
+		if _, err = p.state.Write(b); err != nil {
+			return v, p.fail(err)
+		}
 	}
 	_, _ = p.stateHash.Write(b)
 	p.last = r.Ordinal
@@ -114,11 +126,12 @@ func (p *Processor) Flush() error {
 	if p.failed != nil {
 		return p.failed
 	}
-	if err := p.normalized.Sync(); err != nil {
-		return p.fail(err)
-	}
-	if err := p.state.Sync(); err != nil {
-		return p.fail(err)
+	for _, f := range []*os.File{p.normalized, p.state} {
+		if f != nil {
+			if err := f.Sync(); err != nil {
+				return p.fail(err)
+			}
+		}
 	}
 	if p.journal != nil && p.last > p.journal.Report().Applied {
 		if err := p.journal.Mark("applied", p.last, p.stateDigest(), time.Now()); err != nil {

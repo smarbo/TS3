@@ -22,16 +22,18 @@ import (
 )
 
 type datasetReport struct {
-	AnalysisRevision    string `json:"analysis_revision"`
-	FullCommittedPrefix bool   `json:"full_committed_prefix"`
-	SourceRunID         string `json:"source_run_id"`
-	SourceManifestSHA   string `json:"source_manifest_sha256"`
-	V0NormalizedSHA     string `json:"v0_normalized_sha256"`
-	V0StateSHA          string `json:"v0_state_sha256"`
-	DatasetSHA          string `json:"dataset_sha256"`
-	Rows                int    `json:"rows"`
-	V1IntentSHA         string `json:"v1_intent_sha256"`
-	V2IntentSHA         string `json:"v2_intent_sha256"`
+	ReportSHA           string             `json:"-"`
+	Development         *v3.DevelopmentRun `json:"development,omitempty"`
+	AnalysisRevision    string             `json:"analysis_revision"`
+	FullCommittedPrefix bool               `json:"full_committed_prefix"`
+	SourceRunID         string             `json:"source_run_id"`
+	SourceManifestSHA   string             `json:"source_manifest_sha256"`
+	V0NormalizedSHA     string             `json:"v0_normalized_sha256"`
+	V0StateSHA          string             `json:"v0_state_sha256"`
+	DatasetSHA          string             `json:"dataset_sha256"`
+	Rows                int                `json:"rows"`
+	V1IntentSHA         string             `json:"v1_intent_sha256"`
+	V2IntentSHA         string             `json:"v2_intent_sha256"`
 	V1Research          struct {
 		FirstTick time.Time `json:"first_tick"`
 	} `json:"v1_research"`
@@ -129,6 +131,7 @@ func readDataset(dir string) ([]v3.Row, datasetReport, error) {
 	if err := json.Unmarshal(b, &report); err != nil {
 		return nil, report, err
 	}
+	report.ReportSHA = fmt.Sprintf("%x", sha256.Sum256(b))
 	if !report.FullCommittedPrefix {
 		return nil, report, errors.New("V3 dataset was not generated from a complete committed prefix")
 	}
@@ -147,7 +150,10 @@ func readDataset(dir string) ([]v3.Row, datasetReport, error) {
 	}
 	defer f.Close()
 	h := sha256.New()
-	rows := make([]v3.Row, 0, report.Rows)
+	if report.Rows < 0 {
+		return nil, report, errors.New("negative V3 dataset row count")
+	}
+	var rows []v3.Row
 	scanner := bufio.NewScanner(io.TeeReader(f, h))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	for scanner.Scan() {
@@ -218,18 +224,37 @@ func controls(rows []v3.Row) map[string]control {
 }
 
 func run() error {
-	datasetDir := flag.String("dataset", "", "completed V3 dataset directory")
+	var datasetDirs []string
+	flag.Func("dataset", "completed V3 dataset directory (repeat for development runs)", func(value string) error {
+		datasetDirs = append(datasetDirs, value)
+		return nil
+	})
+	developmentStart := flag.String("development-start", "", "registered first full UTC date (YYYY-MM-DD)")
+	developmentDays := flag.Int("development-days", 0, "registered checkpoint length (7 or 40)")
 	out := flag.String("out", "", "new training output directory")
 	flag.Parse()
-	if *datasetDir == "" || *out == "" {
+	if len(datasetDirs) == 0 || *out == "" || flag.NArg() != 0 {
 		return errors.New("-dataset and -out required")
 	}
 	if _, err := os.Stat(*out); !os.IsNotExist(err) {
 		return errors.New("V3 training output directory must not exist")
 	}
-	rows, source, err := readDataset(*datasetDir)
+	if *developmentStart != "" || *developmentDays != 0 {
+		start, err := time.Parse(time.DateOnly, *developmentStart)
+		if err != nil {
+			return err
+		}
+		return runDevelopment(datasetDirs, start, *developmentDays, *out)
+	}
+	if len(datasetDirs) != 1 {
+		return errors.New("multiple datasets require a registered development checkpoint")
+	}
+	rows, source, err := readDataset(datasetDirs[0])
 	if err != nil {
 		return err
+	}
+	if source.Development != nil {
+		return errors.New("development exports require the registered multi-day trainer")
 	}
 	folds, err := v3.DevelopmentFolds(rows, source.V1Research.FirstTick)
 	if err != nil {
