@@ -430,12 +430,9 @@ func runDevelopment(dirs []string, start time.Time, days int, out string) error 
 	}
 	var inputs []inputRows
 	for _, dir := range dirs {
-		rows, report, err := readDataset(dir)
+		rows, report, err := readDataset(dir, days)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dir, err)
-		}
-		if report.Development == nil || report.Development.CheckpointDays != days {
-			return fmt.Errorf("%s: export is not bound to the requested checkpoint", dir)
 		}
 		inputs = append(inputs, inputRows{report, rows})
 	}

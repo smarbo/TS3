@@ -114,6 +114,9 @@ func run() error {
 	if *runID == "" || *out == "" || strings.Contains(*out, "..") {
 		return errors.New("-run and a non-traversing -out are required")
 	}
+	if v3.IsDevelopmentRun(*runID) && !*development {
+		return errors.New("registered development captures require -development and -checkpoint-days")
+	}
 	var start, end time.Time
 	if *development {
 		start, _ = time.Parse(time.DateOnly, v3.DevelopmentStartDate)

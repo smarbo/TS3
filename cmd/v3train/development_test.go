@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,5 +92,17 @@ func TestJoinRejectsDuplicateOrContaminatedChronology(t *testing.T) {
 	b.rows[0].ExitTime = b.report.Development.LastUsable.Add(time.Second)
 	if _, _, err := joinDevelopment([]inputRows{a, b}, start, end); err == nil {
 		t.Fatal("cross-run outcome accepted")
+	}
+}
+
+func TestLegacyTrainerRejectsDevelopmentBeforeReadingRows(t *testing.T) {
+	dir := t.TempDir()
+	report := []byte(`{"full_committed_prefix":true,"source_run_id":"kraken-v3-dev-fixture"}`)
+	if err := os.WriteFile(filepath.Join(dir, "report.json"), report, 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := readDataset(dir, 0)
+	if err == nil || !strings.Contains(err.Error(), "require the multi-day checkpoint") {
+		t.Fatalf("unscoped export reached the legacy row reader: %v", err)
 	}
 }

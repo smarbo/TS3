@@ -122,7 +122,7 @@ func revision() string {
 	return rev
 }
 
-func readDataset(dir string) ([]v3.Row, datasetReport, error) {
+func readDataset(dir string, checkpointDays int) ([]v3.Row, datasetReport, error) {
 	var report datasetReport
 	b, err := os.ReadFile(filepath.Join(dir, "report.json"))
 	if err != nil {
@@ -132,6 +132,13 @@ func readDataset(dir string) ([]v3.Row, datasetReport, error) {
 		return nil, report, err
 	}
 	report.ReportSHA = fmt.Sprintf("%x", sha256.Sum256(b))
+	if checkpointDays == 0 {
+		if report.Development != nil || v3.IsDevelopmentRun(report.SourceRunID) {
+			return nil, report, errors.New("registered development captures require the multi-day checkpoint trainer")
+		}
+	} else if report.Development == nil || report.Development.CheckpointDays != checkpointDays {
+		return nil, report, errors.New("export is not bound to the requested checkpoint")
+	}
 	if !report.FullCommittedPrefix {
 		return nil, report, errors.New("V3 dataset was not generated from a complete committed prefix")
 	}
@@ -249,12 +256,9 @@ func run() error {
 	if len(datasetDirs) != 1 {
 		return errors.New("multiple datasets require a registered development checkpoint")
 	}
-	rows, source, err := readDataset(datasetDirs[0])
+	rows, source, err := readDataset(datasetDirs[0], 0)
 	if err != nil {
 		return err
-	}
-	if source.Development != nil {
-		return errors.New("development exports require the registered multi-day trainer")
 	}
 	folds, err := v3.DevelopmentFolds(rows, source.V1Research.FirstTick)
 	if err != nil {
