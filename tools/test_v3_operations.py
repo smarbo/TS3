@@ -148,9 +148,27 @@ class CheckpointTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "training mean"):
                 auditor.audit(result)
             report["folds"][0]["fold_transforms"]["lambda_1"]["mean"][0] = 0.0
+            report["folds"][0]["coefficients"]["lambda_1"][1] = 1.0
+            target.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "not stationary"):
+                auditor.audit(result)
+            report["folds"][0]["coefficients"]["lambda_1"][1] = 0.0
             report["folds"][0]["train_membership_sha256"] = auditor.membership(rows)
             target.write_text(json.dumps(report))
             with self.assertRaisesRegex(ValueError, "fold membership"):
+                auditor.audit(result)
+
+            # Truncating to datetime microseconds would let this equally
+            # hashed input pass the nominal two-second entry check.
+            rows[0]["decision_time"] = "2026-12-13T00:00:00.000000001Z"
+            tampered = "".join(json.dumps(row) + "\n" for row in rows).encode()
+            (result / "rows.jsonl").write_bytes(tampered)
+            dataset["rows_sha256"] = auditor.sha(tampered)
+            data = json.dumps(dataset).encode()
+            (result / "dataset.json").write_bytes(data)
+            report["dataset_manifest_sha256"] = auditor.sha(data)
+            target.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "endpoint provenance"):
                 auditor.audit(result)
 
 
