@@ -162,10 +162,11 @@ def execute(args):
     store_plan(destination / "opening-plan.json",
                {"start": START.isoformat(), "end": end.isoformat(), "included": included,
                 "excluded": excluded, "dataset_exe_sha256": sha(args.dataset), "trainer_exe_sha256": sha(args.trainer)})
+    print(f"Opening plan verified for {len(included)} captures.", flush=True)
     exports = destination / "exports"
     exports.mkdir(exist_ok=True)
     options = []
-    for event in included:
+    for number, event in enumerate(included, 1):
         run = event["run"]
         export = exports / run
         options.extend(["-dataset", str(export)])
@@ -174,7 +175,9 @@ def execute(args):
             if (report["source_run_id"] != run or report["source_manifest_sha256"] != event["manifest_sha256"]
                     or report["development"]["checkpoint_days"] != args.days):
                 raise ValueError(f"existing export disagrees with the opening plan for {run}")
+            print(f"Capture {number}/{len(included)} export already saved for {run}.", flush=True)
             continue
+        print(f"Capture {number}/{len(included)} restoration started for {run}.", flush=True)
         archive = args.archive / f"{run}.tar.gz"
         index_path = args.archive / f"{run}.index.json"
         data = index_path.read_bytes()
@@ -189,11 +192,15 @@ def execute(args):
             local = Path(directory)
             restore(archive, run, index["files"], local)
             staged = local / "export"
+            print(f"Capture {number}/{len(included)} export started for {run}.", flush=True)
             subprocess.run([args.dataset, "-development", "-checkpoint-days", str(args.days),
                             "-dir", local, "-run", run, "-out", staged], check=True)
             staged.rename(export)
+        print(f"Capture {number}/{len(included)} export saved for {run}.", flush=True)
+    print("Training and validation started.", flush=True)
     subprocess.run([args.trainer, "-development-start", START.date().isoformat(),
                     "-development-days", str(args.days), *options, "-out", result], check=True)
+    print("Independent checkpoint audit started.", flush=True)
     audit_opening(destination, args.days)
     print(f"Checkpoint recorded at {result}")
 
