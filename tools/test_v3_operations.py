@@ -73,6 +73,32 @@ class ArchiveTests(unittest.TestCase):
                 server.resume(self.root)
             self.assertEqual(cmd.call_count, 1)
 
+    @unittest.skipUnless(os.name == "posix", "requires Linux process priority")
+    def test_archive_worker_requests_lower_cpu_and_io_priority(self):
+        with (patch.object(server.os, "nice") as nice,
+              patch.object(server.os, "getpid", return_value=123),
+              patch.object(server.shutil, "which", return_value="/usr/bin/ionice") as which,
+              patch.object(server.subprocess, "run") as cmd):
+            server.lower_archive_priority()
+            nice.assert_called_once_with(10)
+            which.assert_called_once_with("ionice")
+            cmd.assert_called_once_with(["/usr/bin/ionice", "-c", "3", "-p", "123"],
+                                        stdout=subprocess.DEVNULL, check=False)
+
+    def test_status_can_read_receipt_while_hot_report_disappears(self):
+        data = json.dumps({"version": 2, "run": RUN, "files": self.files,
+                           "first_usable": "2026-12-13T00:00:00Z", "last_usable": "2026-12-13T01:00:00Z",
+                           "manifest_sha256": "a" * 64}).encode()
+        (self.receipts / f"{RUN}.index").write_bytes(data)
+        receipt = server.receipt_path(self.root, RUN)
+        receipt.write_text(json.dumps({"run": RUN, "index_sha256": auditor.sha(data),
+                                       "archive_sha256": "b" * 64}))
+        receipt.with_suffix(".released").touch()
+        (self.root / RUN / "run-report.json").unlink()
+        event, = server.inventory(self.root)
+        self.assertEqual(event["state"], "ARCHIVED")
+        self.assertEqual(event["archive_sha256"], "b" * 64)
+
 
 class CheckpointTests(unittest.TestCase):
     def test_inventory_defers_in_progress_archive(self):
@@ -81,8 +107,10 @@ class CheckpointTests(unittest.TestCase):
             checkpoint.checkpoint_inventory(
                 {"active_run": RUN, "runs": [{"run": RUN, "state": "COMPLETE"}]}, end)
         event = {"run": RUN, "state": "ARCHIVED", "first_usable": checkpoint.START.isoformat(),
-                 "last_usable": (checkpoint.START + timedelta(days=1)).isoformat()}
-        self.assertEqual(checkpoint.checkpoint_inventory({"runs": [event]}, end), ([event], []))
+                 "last_usable": (checkpoint.START + timedelta(days=1)).isoformat(),
+                 "manifest_sha256": "a" * 64, "index_sha256": "b" * 64, "archive_sha256": "c" * 64}
+        self.assertEqual(checkpoint.checkpoint_inventory({"runs": [{**event, "evidence_bytes": 42}]}, end),
+                         ([event], []))
 
     def test_interrupted_or_missing_committed_result_cannot_trigger_refit(self):
         for shape in ("partial_result", "receipt_only"):

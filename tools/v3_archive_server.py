@@ -238,12 +238,16 @@ def inventory(root):
     events = []
     for run in sorted(name for name in names if RUN.fullmatch(name)):
         event = {"run": run, "state": "UNKNOWN"}
-        report_path = root / run / "run-report.json"
-        if report_path.is_file():
-            report = json.loads(report_path.read_bytes())
+        try:
+            report_bytes = (root / run / "run-report.json").read_bytes()
+        except FileNotFoundError:
+            # A concurrent archive release may have removed this hot file.
+            report_bytes = None
+        if report_bytes is not None:
+            report = json.loads(report_bytes)
             for key in ("status", "current_health", "committed_ordinal", "capture_gaps", "reconnects", "updated_at"):
                 event[key] = report[key]
-            event["state"] = report["status"]
+            event.update(state=report["status"], evidence_bytes=sum(report["evidence_files_bytes"].values()))
         index_path = receipts / f"{run}.index"
         if index_path.is_file():
             data = index_path.read_bytes()
@@ -272,10 +276,20 @@ def status(root):
                                stderr=subprocess.DEVNULL).returncode == 0
     return {"as_of": now.isoformat(), "active_run": current, "tmux_live": tmux_live,
             "maintenance": (root / "maintenance").exists(), "free_bytes": usage.free,
+            "rotation_bytes": 8 * 1024**3,
             "close_reserve_bytes": 10 * 1024**3, "resume_free_bytes": 14 * 1024**3,
             "checkpoints": {day: max(0, (datetime.fromisoformat(day).replace(tzinfo=timezone.utc)
                                         - now).total_seconds()) for day in ("2026-12-20", "2027-01-22")},
             "runs": runs}
+
+
+def lower_archive_priority():
+    # Archive workers use a separate invocation for each operation. Keeping
+    # resume at normal priority prevents the recorder inheriting these hints.
+    os.nice(10)
+    ionice = shutil.which("ionice")
+    if ionice:
+        subprocess.run([ionice, "-c", "3", "-p", str(os.getpid())], stdout=subprocess.DEVNULL, check=False)
 
 
 def main():
@@ -287,6 +301,8 @@ def main():
     if command == "status" and not args:
         print(json.dumps(status(root), sort_keys=True))
         return
+    if command in {"index", "pack", "release"}:
+        lower_archive_priority()
     with (receipts / "archive.lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if command == "resume" and not args:

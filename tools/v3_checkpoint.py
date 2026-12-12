@@ -38,7 +38,9 @@ def checkpoint_inventory(status, end):
             first = datetime.fromisoformat(event["first_usable"])
             last = datetime.fromisoformat(event["last_usable"])
             if first < end and last >= START:
-                included.append(event)
+                included.append({key: event[key] for key in
+                                 ("run", "state", "first_usable", "last_usable", "manifest_sha256",
+                                  "index_sha256", "archive_sha256")})
         elif event["state"] in {"INCOMPLETE", "UNKNOWN"} and event["run"] != status["active_run"]:
             excluded.append({"run": event["run"], "reason": event["state"]})
         else:
