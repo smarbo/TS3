@@ -106,14 +106,24 @@ type dailyFit struct {
 	v3.Fold
 	TrainRows                int                   `json:"train_rows"`
 	TrainPositive            int                   `json:"train_positive"`
+	TrainSHA                 string                `json:"train_membership_sha256"`
 	TrainMaxExit             time.Time             `json:"train_max_exit,omitempty"`
 	ValidationRows           int                   `json:"validation_rows"`
+	ValidationSHA            string                `json:"validation_membership_sha256"`
 	EffectiveRows            int                   `json:"effective_validation_rows"`
 	Status                   string                `json:"status"`
 	Metrics                  map[string]v3.Metrics `json:"metrics,omitempty"`
 	EffectiveNullImprovement map[string]float64    `json:"effective_null_minus_model_log_loss,omitempty"`
 	Coefficients             map[string][8]float64 `json:"coefficients,omitempty"`
 	Controls                 map[string]control    `json:"effective_cost_controls_20_plus_5,omitempty"`
+}
+
+func membershipSHA(rows []v3.Row) string {
+	h := sha256.New()
+	for _, row := range rows {
+		fmt.Fprintf(h, "%s:%d\n", row.RunID, row.DecisionOrdinal)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
 type calibrationCheck struct {
@@ -248,7 +258,8 @@ func fitDevelopment(rows []v3.Row, folds []v3.Fold, calibrationStart time.Time) 
 	for _, fold := range folds {
 		train, val := v3.Select(rows, fold.Train), v3.Select(rows, fold.Validation)
 		daily := dailyFit{Fold: fold, TrainRows: len(train), ValidationRows: len(val),
-			TrainPositive: countPositive(train), Status: "SCORED"}
+			TrainPositive: countPositive(train), TrainSHA: membershipSHA(train),
+			ValidationSHA: membershipSHA(val), Status: "SCORED"}
 		for _, row := range train {
 			if row.ExitTime.After(daily.TrainMaxExit) {
 				daily.TrainMaxExit = row.ExitTime

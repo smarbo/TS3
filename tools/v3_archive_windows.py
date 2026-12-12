@@ -38,10 +38,12 @@ def store_index(path, data):
         if path.read_bytes() != data:
             raise ValueError(f"local archive index is different: {path}")
         return
-    with path.open("xb") as stream:
+    partial = path.with_suffix(".partial")
+    with partial.open("wb") as stream:
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
+    partial.rename(path)
 
 
 def transfer(ssh, destination, run):

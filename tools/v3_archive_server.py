@@ -232,6 +232,7 @@ def inventory(root):
     receipts = root / "archive-receipts"
     names = {path.name.removesuffix(".manifest.json") for path in root.glob("kraken-v3-dev-*.manifest.json")}
     names.update(path.name for path in root.glob("kraken-v3-dev-*") if path.is_dir())
+    names.update(path.stem for path in root.glob("kraken-v3-dev-*.log"))
     names.update(path.stem for path in receipts.glob("kraken-v3-dev-*.index"))
     names.update(path.name[:-11] for path in root.glob("kraken-v3-dev-*-??????.raw"))
     events = []

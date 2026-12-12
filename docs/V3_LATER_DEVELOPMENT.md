@@ -70,3 +70,7 @@ go build -o /path/to/v3train ./cmd/v3train
 ```
 
 `rows.jsonl` contains the canonical chronological union. `dataset.json` binds its exact bytes and the ordered source report, manifest and row hashes to the checkpoint boundaries. `report.json` binds the exact union manifest SHA, toolchain and training revision. Reports carry per-run health, per-UTC-date decision/eligibility/paired counts and censor reasons. The historical single-run CLI remains available for the archived V3-001 replication.
+
+The checkpoint runner audits the saved output independently after fitting. To repeat verification without fitting, run `python tools/v3_development_audit.py data/checkpoints/v3-002-7d/result`. The auditor checks the exact joined bytes, source and endpoint provenance, effective sample counts, UTC folds and the ordered membership hashes recomputed under purge and embargo.
+
+During the pre-checkpoint rollout at 22:56 UTC on December 12, the initial partial run closed at ordinal 195,109. Its V0-only parity replay passed, Windows verified the archive, and the server acknowledged and synced hot-file release. The successor `kraken-v3-dev-20261212T225652Z-6e20a150-c812-4d41-8baa-f5a8de009904` started from a fresh epoch. The initial partial run ended before the V3-002 calendar window. Operational rollouts and parity audits do not open development outcomes.

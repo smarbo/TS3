@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from v3_development_audit import audit
 
 
 START = datetime(2026, 12, 13, tzinfo=timezone.utc)
@@ -96,6 +97,7 @@ def execute(args):
         raise ValueError(f"checkpoint opens at {end.isoformat()}")
     destination = args.output / f"v3-002-{args.days}d"
     if (destination / "result" / "report.json").exists():
+        audit(destination / "result")
         print(f"Checkpoint already recorded at {destination / 'result'}")
         return
     status = json.loads(subprocess.check_output(
@@ -139,6 +141,7 @@ def execute(args):
             staged.rename(export)
     subprocess.run([args.trainer, "-development-start", START.date().isoformat(),
                     "-development-days", str(args.days), *options, "-out", destination / "result"], check=True)
+    audit(destination / "result")
     print(f"Checkpoint recorded at {destination / 'result'}")
 
 

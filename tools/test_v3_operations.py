@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import v3_archive_server as server
 import v3_checkpoint as checkpoint
+import v3_development_audit as auditor
 
 
 RUN = "kraken-v3-dev-20261213T000000Z-aabbccdd-1234-1234-1234-aabbccddeeff"
@@ -37,6 +38,7 @@ class ArchiveTests(unittest.TestCase):
         (self.receipts / f"{RUN}.index").write_bytes(data)
         return hashlib.sha256(data).hexdigest()
 
+    @unittest.skipUnless(os.name == "posix", "server release requires Linux directory fsync")
     def test_release_preflights_all_bytes_and_is_retryable(self):
         index = self.index()
         with patch.object(server, "eligible", return_value=True):
@@ -80,6 +82,53 @@ class CheckpointTests(unittest.TestCase):
         event = {"run": RUN, "state": "ARCHIVED", "first_usable": checkpoint.START.isoformat(),
                  "last_usable": (checkpoint.START + timedelta(days=1)).isoformat()}
         self.assertEqual(checkpoint.checkpoint_inventory({"runs": [event]}, end), ([event], []))
+
+    def test_independent_audit_rejects_changed_fold_membership(self):
+        start = checkpoint.START
+        dates = [start, start + timedelta(minutes=10), start + timedelta(days=3)]
+        rows = []
+        for i, date in enumerate(dates, 1):
+            rows.append({"run_id": RUN, "decision_time": date.isoformat(), "decision_ordinal": str(i),
+                         "entry_time": (date + timedelta(seconds=2)).isoformat(),
+                         "exit_time": (date + timedelta(seconds=302)).isoformat(),
+                         "source_manifest_sha256": "a" * 64, "quote_book_ordinal": "1", "quote_generation": "1",
+                         "depth_up": i != 1, "long_depth_bps": -1 if i == 1 else 1})
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory)
+            raw = "".join(json.dumps(row) + "\n" for row in rows).encode()
+            (result / "rows.jsonl").write_bytes(raw)
+            finish = start + timedelta(days=7)
+            dataset = {"protocol": "v3.development.utc.v1", "start": start.isoformat(),
+                       "end_exclusive": finish.isoformat(), "rows_sha256": auditor.sha(raw),
+                       "inputs": [{"run_id": RUN, "manifest_sha256": "a" * 64, "run":
+                                  {"first_usable": start.isoformat(), "last_usable": finish.isoformat(),
+                                   "checkpoint_days": 7, "capture": {"status": "COMPLETE"}}}]}
+            data = json.dumps(dataset).encode()
+            (result / "dataset.json").write_bytes(data)
+            report = {"dataset_manifest_sha256": auditor.sha(data), "rows": 3,
+                      "effective_episodes": 3, "effective_days": 2, "effective_positive": 2, "folds": []}
+            for fold in range(4):
+                day = start + timedelta(days=fold + 3)
+                cutoff = day - timedelta(minutes=6)
+                train, valid = (rows[:2], rows[2:]) if fold == 0 else (rows, [])
+                report["folds"].append({"index": fold, "train_start": start.isoformat(),
+                                        "validation_start": day.isoformat(),
+                                        "validation_end": (day + timedelta(days=1)).isoformat(),
+                                        "train_cutoff": cutoff.isoformat(), "purge_start": cutoff.isoformat(),
+                                        "embargo_end": (day + timedelta(days=1, minutes=30)).isoformat(),
+                                        "train_membership_sha256": auditor.membership(train),
+                                        "validation_membership_sha256": auditor.membership(valid),
+                                        "train_rows": len(train), "train_positive": len(train) - 1,
+                                        "train_max_exit": train[-1]["exit_time"], "validation_rows": len(valid),
+                                        "effective_validation_rows": len(valid), "status": "SCORED" if valid else
+                                        "UNAVAILABLE_EMPTY_VALIDATION_OR_SINGLE_CLASS_TRAINING"})
+            target = result / "report.json"
+            target.write_text(json.dumps(report))
+            auditor.audit(result)
+            report["folds"][0]["train_membership_sha256"] = auditor.membership(rows)
+            target.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "fold membership"):
+                auditor.audit(result)
 
 
 @unittest.skipUnless(os.name == "posix", "requires Linux supervisor")
