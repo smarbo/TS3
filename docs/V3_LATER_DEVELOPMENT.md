@@ -39,7 +39,7 @@ The archive helper uses **V0-only** `replay -hash-only`. It verifies the full co
 
 On the Windows PC, the archive is in `data/windows-development-archive` relative to the fresh checkout. Task Scheduler runs **TS3 V3 Development Archive** every 30 minutes while the PC is awake, signed in, and able to reach the server. If the PC is offline, the collector continues on server storage until the disk guard closes it. Capture can resume with a fresh run ID after archives release enough storage to reach 14 GiB free. Disk stops and reconnects are recorded and can reduce checkpoint coverage.
 
-The server runs archive verification, packing, and release at lower CPU priority and requests idle I/O priority. This gives capture work precedence where the Linux scheduler supports it. The recorder, status requests, and resume command retain their normal priority. Status includes the active run's evidence-byte total and the three storage thresholds. Check status in PowerShell from the checkout:
+The server runs archive verification, packing, and release at lower CPU priority and requests idle I/O priority. This gives capture work precedence where the Linux scheduler supports it. The recorder, status requests, and resume command retain their normal priority. Windows flushes the verified archive and index and publishes them with a same-directory write-through move before requesting release. A failed move or flush keeps the server copy. Status includes the active run's evidence-byte total and the three storage thresholds. Check status in PowerShell from the checkout:
 
 ```powershell
 Get-ScheduledTaskInfo -TaskName 'TS3 V3 Development Archive'

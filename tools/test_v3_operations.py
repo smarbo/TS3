@@ -1,21 +1,110 @@
 """Synthetic tests for archive release, checkpoint gates and the Linux disk guard."""
 import hashlib
+import io
 import json
 from datetime import timedelta
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
 import v3_archive_server as server
+import v3_archive_windows as windows_archive
 import v3_checkpoint as checkpoint
 import v3_development_audit as auditor
 
 
 RUN = "kraken-v3-dev-20261213T000000Z-aabbccdd-1234-1234-1234-aabbccddeeff"
+
+
+class WindowsArchiveTests(unittest.TestCase):
+    def test_verified_archive_is_published_and_can_retry_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = b"synthetic capture"
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+                member = tarfile.TarInfo("fixture")
+                member.size = len(payload)
+                archive.addfile(member, io.BytesIO(payload))
+            blob = buffer.getvalue()
+            index = json.dumps({"run": RUN, "files": {"fixture": {
+                "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}}}).encode()
+            final = root / (RUN + ".tar.gz")
+            actions = []
+
+            def run_command(args, **kwargs):
+                actions.append(args[1])
+                if args[1] == "pack":
+                    kwargs["stdout"].write(blob)
+                else:
+                    self.assertEqual(args[1], "release")
+                    self.assertEqual(final.read_bytes(), blob)
+                    self.assertEqual((root / (RUN + ".index.json")).read_bytes(), index)
+                    self.assertEqual(args[3:], [hashlib.sha256(index).hexdigest(), hashlib.sha256(blob).hexdigest()])
+
+            with (patch.object(windows_archive.subprocess, "check_output", return_value=index),
+                  patch.object(windows_archive.subprocess, "run", side_effect=run_command),
+                  patch.object(windows_archive.shutil, "disk_usage", return_value=SimpleNamespace(free=2**40))):
+                windows_archive.transfer(["fixture"], root, RUN)
+                windows_archive.transfer(["fixture"], root, RUN)
+            self.assertEqual(actions, ["pack", "release", "release"])
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows write-through publication")
+    def test_publish_does_not_replace_existing_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            partial, published = root / "partial", root / "published"
+            partial.write_bytes(b"verified archive")
+            windows_archive.publish(partial, published)
+            self.assertFalse(partial.exists())
+            self.assertEqual(published.read_bytes(), b"verified archive")
+            partial.write_bytes(b"second copy")
+            with self.assertRaises(OSError):
+                windows_archive.publish(partial, published)
+            self.assertEqual(published.read_bytes(), b"verified archive")
+            self.assertEqual(partial.read_bytes(), b"second copy")
+
+    def test_failed_archive_publication_keeps_server_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            index = json.dumps({"run": RUN, "files": {"one": {"bytes": 4}}}).encode()
+            published = windows_archive.publish
+
+            def fail_archive_publish(source, destination):
+                if destination.suffix == ".gz":
+                    raise OSError("simulated Windows publication failure")
+                published(source, destination)
+
+            with (patch.object(windows_archive.subprocess, "check_output", return_value=index),
+                  patch.object(windows_archive.subprocess, "run") as commands,
+                  patch.object(windows_archive.shutil, "disk_usage", return_value=SimpleNamespace(free=2**40)),
+                  patch.object(windows_archive, "verify") as verify,
+                  patch.object(windows_archive, "publish", side_effect=fail_archive_publish)):
+                with self.assertRaisesRegex(OSError, "publication failure"):
+                    windows_archive.transfer(["fixture"], root, RUN)
+                self.assertEqual(commands.call_count, 1)
+                self.assertEqual(commands.call_args.args[0][1], "pack")
+                verify.assert_called_once()
+                self.assertFalse((root / (RUN + ".tar.gz")).exists())
+
+    def test_failed_flush_of_existing_archive_blocks_retry_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / (RUN + ".tar.gz")).write_bytes(b"verified archive")
+            index = json.dumps({"run": RUN, "files": {"one": {"bytes": 4}}}).encode()
+            with (patch.object(windows_archive.subprocess, "check_output", return_value=index),
+                  patch.object(windows_archive.subprocess, "run") as commands,
+                  patch.object(windows_archive, "store_index"),
+                  patch.object(windows_archive, "verify"),
+                  patch.object(windows_archive.os, "fsync", side_effect=OSError("simulated flush failure"))):
+                with self.assertRaisesRegex(OSError, "flush failure"):
+                    windows_archive.transfer(["fixture"], root, RUN)
+                commands.assert_not_called()
 
 
 class ArchiveTests(unittest.TestCase):

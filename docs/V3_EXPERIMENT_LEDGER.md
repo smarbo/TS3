@@ -14,6 +14,8 @@ V3-002 is prospectively registered in [Later V3 development](V3_LATER_DEVELOPMEN
 
 **2026-12-12 archive scheduling.** Archive hashing, replay, packing, and release now run at lower CPU priority and request idle I/O priority. Capture and resume run at normal priority. The server exposes current evidence bytes for operations, and checkpoint plans keep only stable receipt and usable-time fields. No watchdog thresholds or study definitions changed.
 
+**2026-12-12 archive publication.** Windows now requests write-through publication of the verified archive and index. A retry re-verifies and flushes existing output before invoking server release. Tests cover refusal to overwrite an existing published file and withholding release after simulated publication or flush failures.
+
 Created 2026-10-02 before V3 modelling outcomes. The accepted V0/V1/V2 tape is exposed development data. Every completed experiment, including losing/failed runs, must be appended with commit, dataset hash, schema, target, exact folds/purge/embargo, model, parameters, primary and secondary metrics, fixed costs, result and disposition.
 
 | ID | Predeclared experiment | Status |

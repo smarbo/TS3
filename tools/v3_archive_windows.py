@@ -11,6 +11,22 @@ import subprocess
 import tarfile
 
 
+def publish(source, destination):
+    if os.name != "nt":
+        source.rename(destination)
+        return
+    import ctypes
+    from ctypes import wintypes
+    move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+    move.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD)
+    move.restype = wintypes.BOOL
+    movefile_write_through = 0x8
+    # Both paths are in the same archive directory. Never replace an existing
+    # published copy or allow a cross-volume copy-and-delete.
+    if not move(str(source), str(destination), movefile_write_through):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def verify(archive_path, index):
     seen = set()
     with tarfile.open(archive_path, "r|gz") as archive:
@@ -35,15 +51,17 @@ def verify(archive_path, index):
 
 def store_index(path, data):
     if path.exists():
-        if path.read_bytes() != data:
-            raise ValueError(f"local archive index is different: {path}")
+        with path.open("r+b") as index:
+            if index.read() != data:
+                raise ValueError(f"local archive index is different: {path}")
+            os.fsync(index.fileno())
         return
     partial = path.with_suffix(".partial")
     with partial.open("wb") as stream:
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
-    partial.rename(path)
+    publish(partial, path)
 
 
 def transfer(ssh, destination, run):
@@ -67,11 +85,12 @@ def transfer(ssh, destination, run):
             stream.flush()
             os.fsync(stream.fileno())
         verify(partial, index)
-        partial.rename(final)
+        publish(partial, final)
     else:
         verify(final, index)
-    with final.open("rb") as stream:
+    with final.open("r+b") as stream:
         archive_sha = hashlib.file_digest(stream, "sha256").hexdigest()
+        os.fsync(stream.fileno())
     logging.info("Verified %s archive_sha256=%s index_sha256=%s", run, archive_sha, index_sha)
     subprocess.run(ssh + ["release", run, index_sha, archive_sha], check=True)
     logging.info("Server acknowledged release of %s", run)
