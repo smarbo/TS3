@@ -9,6 +9,7 @@ fi
 collector=$1
 root=$2
 reserve_kib=10485760
+rotate_bytes=$((8 * 1024 * 1024 * 1024))
 exec 9>"$root/collection.lock"
 flock -n 9 || { echo "another development supervisor holds the lock" >&2; exit 1; }
 echo "$$" >"$root/supervisor.pid"
@@ -54,6 +55,17 @@ while :; do
         if (( free_kib < reserve_kib )); then
             echo "$(date -u -Is) closing $run at the development disk reserve" >&2
             stop 1
+        fi
+        report="$root/$run/run-report.json"
+        if [[ -f "$report" ]]; then
+            run_bytes=$(python3 -c 'import json, sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    print(sum(json.load(stream)["evidence_files_bytes"].values()))' "$report")
+            if (( run_bytes >= rotate_bytes )); then
+                echo "$(date -u -Is) closing $run at the 8 GiB archive rotation threshold" >&2
+                kill -TERM "$child" 2>/dev/null || true
+                break
+            fi
         fi
     done
     if wait "$child"; then

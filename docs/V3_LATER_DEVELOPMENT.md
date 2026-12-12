@@ -33,7 +33,7 @@ tail -n 10 "$d/supervisor.log"
 df -h "$d"
 ```
 
-Target UTC midnight with graceful daily rotation and allow the recorder its normal shutdown. Rotations incur a short gap and fresh warm-up. An interrupt triggers a clean close where possible. An unexpected collector failure is retried with a fresh identity after 60 seconds. Interrupted files remain for recovery and incident reporting. The disk guard polls every ten seconds and closes capture around 10 GiB free. The Windows archive job checks for completed clean captures and can resume the supervisor once at least 14 GiB is free.
+Rotate gracefully at UTC midnight or when the active run's reported evidence reaches 8 GiB. The size threshold makes chunks available to the archive worker during a busy day, before one large active run consumes the hot volume. Rotations incur a short gap and fresh warm-up. An interrupt triggers a clean close where possible. An unexpected collector failure is retried with a fresh identity after 60 seconds. Interrupted files remain for recovery and incident reporting. The disk guard polls every ten seconds and closes capture around 10 GiB free. The Windows archive job checks for completed clean captures and can resume the supervisor once at least 14 GiB is free.
 
 The archive helper uses **V0-only** `replay -hash-only`. It verifies the full committed prefix, manifest, durable high-water marks, and normalized/state parity. No label or feature export runs during collection or archival. Each compressed archive preserves the raw segments, live journals, manifest, collector log, and a parity stamp. The Windows worker verifies the indexed length and SHA-256 of every member. The server validates the member allowlist and rehashes every hot file before writing the acknowledgment and releasing the hot files. The server syncs the capture root before marking release complete. A replay failure or incomplete capture leaves its files on the hot volume for investigation. The server retains receipts, indexes and parity stamps in `~/prj/TS3-development/archive-receipts/`.
 
@@ -59,7 +59,7 @@ python tools/v3_checkpoint.py --days 7 --key $key --archive data/windows-develop
   --dataset data/checkpoint-tools/v3dataset.exe --trainer data/checkpoint-tools/v3train.exe --output data/checkpoints
 ```
 
-Use `--days 40` only for the registered January checkpoint. Before accepting a completed result, the runner checks its capture inventory against the frozen opening plan and verifies that the joined row hash equals the exact chronological union of the retained per-run exports. After the independent audit passes, `validation-receipt.json` binds the opening plan, dataset manifest and result report. Repeated invocations verify those commitments and reuse the audited result. On Linux the lower-level commands are:
+Use `--days 40` only for the registered January checkpoint. Before accepting a completed result, the runner checks its capture inventory against the frozen opening plan and verifies that the joined row hash equals the exact chronological union of the retained per-run exports. After the independent audit passes, `validation-receipt.json` binds the opening plan, dataset manifest and result report. Repeated invocations verify those commitments and reuse the audited result. A surviving result directory or validation receipt with missing result files stops before fitting. Recover the original result files before retrying. On Linux the lower-level commands are:
 
 ```sh
 go build -o /path/to/v3dataset ./cmd/v3dataset

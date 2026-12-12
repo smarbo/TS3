@@ -8,6 +8,8 @@ V3-002 is prospectively registered in [Later V3 development](V3_LATER_DEVELOPMEN
 
 **2026-12-12 opening-plan reconciliation.** The checkpoint runner checks the full planned capture inventory and exact ordered union of the retained per-run exports before accepting either a new or resumed result. Its validation receipt binds the plan, dataset and report after the independent score audit passes. Synthetic checks cover omitted captures, reordered inputs, edited exports and post-validation plan changes. No later-development outcomes were opened.
 
+**2026-12-12 storage rotation safeguard.** Growth seen in the partial pre-window capture could exhaust the server's hot-space allowance within a busy day. Before the registered development window, an 8 GiB active-run threshold was added alongside UTC-midnight rotation. The collector closes and preserves a complete chunk for verification, and the successor uses a fresh capture identity. The separate 10 GiB disk stop and 14 GiB restart thresholds remain in force. Additional run boundaries are handled by the existing warm-up, censor and overlap rules. No later outcomes or model criteria were used.
+
 Created 2026-10-02 before V3 modelling outcomes. The accepted V0/V1/V2 tape is exposed development data. Every completed experiment, including losing/failed runs, must be appended with commit, dataset hash, schema, target, exact folds/purge/embargo, model, parameters, primary and secondary metrics, fixed costs, result and disposition.
 
 | ID | Predeclared experiment | Status |

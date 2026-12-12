@@ -143,9 +143,13 @@ def execute(args):
     if datetime.now(timezone.utc) < end:
         raise ValueError(f"checkpoint opens at {end.isoformat()}")
     destination = args.output / f"v3-002-{args.days}d"
-    if (destination / "result" / "report.json").exists():
+    result = destination / "result"
+    receipt = destination / "validation-receipt.json"
+    if result.exists() or receipt.exists():
+        if not all((result / name).is_file() for name in ("report.json", "dataset.json", "rows.jsonl")):
+            raise ValueError("recorded checkpoint result is incomplete; recover its original files before reuse")
         audit_opening(destination, args.days)
-        print(f"Checkpoint already recorded at {destination / 'result'}")
+        print(f"Checkpoint already recorded at {result}")
         return
     status = json.loads(subprocess.check_output(
         ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
@@ -187,9 +191,9 @@ def execute(args):
                             "-dir", local, "-run", run, "-out", staged], check=True)
             staged.rename(export)
     subprocess.run([args.trainer, "-development-start", START.date().isoformat(),
-                    "-development-days", str(args.days), *options, "-out", destination / "result"], check=True)
+                    "-development-days", str(args.days), *options, "-out", result], check=True)
     audit_opening(destination, args.days)
-    print(f"Checkpoint recorded at {destination / 'result'}")
+    print(f"Checkpoint recorded at {result}")
 
 
 def main():

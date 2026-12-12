@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
 import v3_archive_server as server
 import v3_checkpoint as checkpoint
@@ -82,6 +83,25 @@ class CheckpointTests(unittest.TestCase):
         event = {"run": RUN, "state": "ARCHIVED", "first_usable": checkpoint.START.isoformat(),
                  "last_usable": (checkpoint.START + timedelta(days=1)).isoformat()}
         self.assertEqual(checkpoint.checkpoint_inventory({"runs": [event]}, end), ([event], []))
+
+    def test_interrupted_or_missing_committed_result_cannot_trigger_refit(self):
+        for shape in ("partial_result", "receipt_only"):
+            with self.subTest(shape=shape), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory)
+                destination = output / "v3-002-7d"
+                destination.mkdir()
+                if shape == "partial_result":
+                    (destination / "result").mkdir()
+                    (destination / "result" / "report.json").write_text("{}")
+                else:
+                    (destination / "validation-receipt.json").write_text("{}")
+                args = SimpleNamespace(days=7, output=output)
+                with patch.object(checkpoint, "datetime") as clock, patch.object(checkpoint, "subprocess") as process:
+                    clock.now.return_value = checkpoint.START + timedelta(days=7)
+                    with self.assertRaisesRegex(ValueError, "recover its original files"):
+                        checkpoint.execute(args)
+                    process.check_output.assert_not_called()
+                    process.run.assert_not_called()
 
     def test_result_must_use_exact_opening_inventory_and_bytes(self):
         start = checkpoint.START
@@ -230,6 +250,33 @@ class CheckpointTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "posix", "requires Linux supervisor")
 class DiskGuardTests(unittest.TestCase):
+    def test_size_rotation_closes_and_restarts_above_the_disk_reserve(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = {
+                "df": "echo header; echo fake 0 0 20971520\n",
+                "sleep": "/bin/sleep .05\n",
+                "collector": """echo "$4" >>"$FIXTURE/invocations"
+if [[ -e "$FIXTURE/closed" ]]; then touch "$FIXTURE/maintenance"; exit 0; fi
+trap 'touch "$FIXTURE/closed"; exit 0' TERM
+mkdir "$2/$4"
+echo '{"evidence_files_bytes":{"raw":3221225472,"normalized":4294967296,"state":1073741824}}' >"$2/$4/run-report.json"
+while :; do /bin/sleep .05; done
+""",
+            }
+            for name, script in scripts.items():
+                path = root / name
+                path.write_text("#!/bin/bash\n" + script)
+                path.chmod(0o755)
+            proc = subprocess.run(["bash", Path(__file__).with_name("v3_collect_development.sh"),
+                                   root / "collector", root], capture_output=True, text=True, timeout=10,
+                                  env={**os.environ, "FIXTURE": str(root), "PATH": f"{root}:{os.environ['PATH']}"})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            original, successor = (root / "invocations").read_text().splitlines()
+            self.assertNotEqual(original, successor)
+            self.assertIn(f"closing {original} at the 8 GiB archive rotation threshold", proc.stderr)
+            self.assertNotIn("at the development disk reserve", proc.stderr)
+
     def test_low_disk_terminates_child_without_restarting(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
