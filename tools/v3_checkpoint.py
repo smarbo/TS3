@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from v3_development_audit import audit
+from v3_development_audit import at, audit
 
 
 START = datetime(2026, 12, 13, tzinfo=timezone.utc)
@@ -52,7 +52,7 @@ def store_plan(path, value):
     data = (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
     if path.exists():
         if path.read_bytes() != data:
-            raise ValueError("opening plan already recorded with different evidence or executables")
+            raise ValueError(f"{path.name} already recorded with different bytes")
         return
     temporary = path.with_suffix(".tmp")
     with temporary.open("wb") as stream:
@@ -60,6 +60,53 @@ def store_plan(path, value):
         stream.flush()
         os.fsync(stream.fileno())
     temporary.replace(path)
+
+
+def audit_opening(destination, days):
+    result = destination / "result"
+    plan_bytes = (destination / "opening-plan.json").read_bytes()
+    dataset_bytes = (result / "dataset.json").read_bytes()
+    plan, dataset = json.loads(plan_bytes), json.loads(dataset_bytes)
+    start = at(START.isoformat())
+    end = at((START + timedelta(days=days)).isoformat())
+    if (at(plan["start"]) != start or at(plan["end"]) != end
+            or at(dataset["start"]) != start or at(dataset["end_exclusive"]) != end):
+        raise ValueError("opening plan and result must bind the registered checkpoint")
+    planned = {event["run"]: event for event in plan["included"]}
+    sources = dataset["inputs"]
+    ids = [source["run_id"] for source in sources]
+    if (not planned or len(planned) != len(plan["included"]) or len(set(ids)) != len(ids)
+            or set(ids) != set(planned)):
+        raise ValueError("joined capture inventory differs from the opening plan")
+
+    union = hashlib.sha256()
+    for source in sources:
+        run = source["run_id"]
+        capture_start(run)
+        event, coverage = planned[run], source["run"]
+        if (source["manifest_sha256"] != event["manifest_sha256"]
+                or any(at(coverage[key]) != at(event[key]) for key in ("first_usable", "last_usable"))):
+            raise ValueError(f"joined capture provenance differs from the opening plan for {run}")
+        export = destination / "exports" / run
+        if sha(export / "report.json") != source["report_sha256"]:
+            raise ValueError(f"joined source report differs from retained export for {run}")
+        run_digest = hashlib.sha256()
+        with (export / "rows.jsonl").open("rb") as rows:
+            for block in iter(lambda: rows.read(1024 * 1024), b""):
+                run_digest.update(block)
+                union.update(block)
+        if run_digest.hexdigest() != source["rows_sha256"]:
+            raise ValueError(f"joined source rows differ from retained export for {run}")
+    if union.hexdigest() != dataset["rows_sha256"]:
+        raise ValueError("joined rows are not the exact ordered union of retained exports")
+    receipt = {"opening_plan_sha256": hashlib.sha256(plan_bytes).hexdigest(),
+               "dataset_manifest_sha256": hashlib.sha256(dataset_bytes).hexdigest(),
+               "result_report_sha256": sha(result / "report.json")}
+    path = destination / "validation-receipt.json"
+    if path.exists():
+        store_plan(path, receipt)
+    audit(result)
+    store_plan(path, receipt)
 
 
 def restore(archive, run, files, target):
@@ -97,7 +144,7 @@ def execute(args):
         raise ValueError(f"checkpoint opens at {end.isoformat()}")
     destination = args.output / f"v3-002-{args.days}d"
     if (destination / "result" / "report.json").exists():
-        audit(destination / "result")
+        audit_opening(destination, args.days)
         print(f"Checkpoint already recorded at {destination / 'result'}")
         return
     status = json.loads(subprocess.check_output(
@@ -141,7 +188,7 @@ def execute(args):
             staged.rename(export)
     subprocess.run([args.trainer, "-development-start", START.date().isoformat(),
                     "-development-days", str(args.days), *options, "-out", destination / "result"], check=True)
-    audit(destination / "result")
+    audit_opening(destination, args.days)
     print(f"Checkpoint recorded at {destination / 'result'}")
 
 

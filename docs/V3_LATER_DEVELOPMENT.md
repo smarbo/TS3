@@ -59,7 +59,7 @@ python tools/v3_checkpoint.py --days 7 --key $key --archive data/windows-develop
   --dataset data/checkpoint-tools/v3dataset.exe --trainer data/checkpoint-tools/v3train.exe --output data/checkpoints
 ```
 
-Use `--days 40` only for the registered January checkpoint. Each completed result is reused by the runner on repeated invocation. On Linux the lower-level commands are:
+Use `--days 40` only for the registered January checkpoint. Before accepting a completed result, the runner checks its capture inventory against the frozen opening plan and verifies that the joined row hash equals the exact chronological union of the retained per-run exports. After the independent audit passes, `validation-receipt.json` binds the opening plan, dataset manifest and result report. Repeated invocations verify those commitments and reuse the audited result. On Linux the lower-level commands are:
 
 ```sh
 go build -o /path/to/v3dataset ./cmd/v3dataset

@@ -6,6 +6,8 @@ V3-002 is prospectively registered in [Later V3 development](V3_LATER_DEVELOPMEN
 
 **2026-12-12 pre-checkpoint score reconstruction.** The development report retains each fold's transformations, model and ablation coefficients, and any diagnostic calibration fit. An independent audit recomputes the training-only transforms and OOF metrics and checks that calibration counts, cutoff and reliability buckets match the registered split. This adds verification evidence without changing the target, fitting procedure, model set, costs or promotion criteria.
 
+**2026-12-12 opening-plan reconciliation.** The checkpoint runner checks the full planned capture inventory and exact ordered union of the retained per-run exports before accepting either a new or resumed result. Its validation receipt binds the plan, dataset and report after the independent score audit passes. Synthetic checks cover omitted captures, reordered inputs, edited exports and post-validation plan changes. No later-development outcomes were opened.
+
 Created 2026-10-02 before V3 modelling outcomes. The accepted V0/V1/V2 tape is exposed development data. Every completed experiment, including losing/failed runs, must be appended with commit, dataset hash, schema, target, exact folds/purge/embargo, model, parameters, primary and secondary metrics, fixed costs, result and disposition.
 
 | ID | Predeclared experiment | Status |

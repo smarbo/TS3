@@ -83,6 +83,62 @@ class CheckpointTests(unittest.TestCase):
                  "last_usable": (checkpoint.START + timedelta(days=1)).isoformat()}
         self.assertEqual(checkpoint.checkpoint_inventory({"runs": [event]}, end), ([event], []))
 
+    def test_result_must_use_exact_opening_inventory_and_bytes(self):
+        start = checkpoint.START
+        next_run = RUN.replace("20261213", "20261214")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = root / "result"
+            result.mkdir()
+            sources, planned, parts = [], [], []
+            for i, run in enumerate((RUN, next_run)):
+                export = root / "exports" / run
+                export.mkdir(parents=True)
+                rows = f'{{"synthetic_run":{i}}}\n'.encode()
+                (export / "rows.jsonl").write_bytes(rows)
+                (export / "report.json").write_text("{}\n")
+                bounds = {"first_usable": (start + timedelta(days=i)).isoformat(),
+                          "last_usable": (start + timedelta(days=i, hours=1)).isoformat()}
+                manifest = str(i) * 64
+                planned.append({"run": run, "manifest_sha256": manifest, **bounds})
+                sources.append({"run_id": run, "manifest_sha256": manifest, "run": bounds,
+                                "report_sha256": checkpoint.sha(export / "report.json"),
+                                "rows_sha256": auditor.sha(rows)})
+                parts.append(rows)
+            finish = (start + timedelta(days=7)).isoformat()
+            plan_path = root / "opening-plan.json"
+            plan = {"start": start.isoformat(), "end": finish, "included": planned, "excluded": []}
+            plan_path.write_text(json.dumps(plan))
+            manifest_path = result / "dataset.json"
+            manifest = {"start": start.isoformat(), "end_exclusive": finish, "inputs": sources,
+                        "rows_sha256": auditor.sha(b"".join(parts))}
+            manifest_path.write_text(json.dumps(manifest))
+            (result / "report.json").write_text("{}\n")
+            receipt = root / "validation-receipt.json"
+            with patch.object(checkpoint, "audit") as score_audit:
+                checkpoint.audit_opening(root, 7)
+                self.assertTrue(receipt.is_file())
+                checkpoint.audit_opening(root, 7)
+                self.assertEqual(score_audit.call_count, 2)
+
+                manifest_path.write_text(json.dumps({**manifest, "inputs": sources[:1]}))
+                with self.assertRaisesRegex(ValueError, "inventory differs"):
+                    checkpoint.audit_opening(root, 7)
+                manifest_path.write_text(json.dumps({**manifest, "inputs": sources[::-1]}))
+                with self.assertRaisesRegex(ValueError, "exact ordered union"):
+                    checkpoint.audit_opening(root, 7)
+                manifest_path.write_text(json.dumps(manifest))
+
+                export = root / "exports" / next_run / "rows.jsonl"
+                export.write_bytes(b"modified\n")
+                with self.assertRaisesRegex(ValueError, "source rows differ"):
+                    checkpoint.audit_opening(root, 7)
+                export.write_bytes(parts[1])
+                plan_path.write_text(json.dumps({**plan, "excluded": [{"run": "edited"}]}))
+                with self.assertRaisesRegex(ValueError, "validation-receipt.json already recorded"):
+                    checkpoint.audit_opening(root, 7)
+                self.assertEqual(score_audit.call_count, 2)
+
     def test_independent_audit_rejects_changed_fold_membership(self):
         start = checkpoint.START
         dates = [start, start + timedelta(minutes=10), start + timedelta(days=3)]
