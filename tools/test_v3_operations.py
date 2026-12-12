@@ -154,6 +154,46 @@ class DiskGuardTests(unittest.TestCase):
             self.assertTrue((root / "closed").exists())
             self.assertEqual(len(list(root.glob("kraken-v3-dev-*.log"))), 1)
 
+    def test_utc_rotation_uses_a_fresh_run_and_duration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = {
+                "df": "echo header; echo fake 0 0 20971520\n",
+                "sleep": "/bin/sleep .01\n",
+                "date": """if [[ -e "$FIXTURE/rotated" ]]; then
+case "$*" in
+  '-u -d tomorrow 00:00 +%s') echo 172800 ;;
+  '-u +%s') echo 86400 ;;
+  '-u +%Y%m%dT%H%M%SZ') echo 20261214T000000Z ;;
+  *) echo 2026-12-14T00:00:00Z ;;
+esac
+else
+case "$*" in
+  '-u -d tomorrow 00:00 +%s') echo 86400 ;;
+  '-u +%s') echo 86395 ;;
+  '-u +%Y%m%dT%H%M%SZ') echo 20261213T235955Z ;;
+  *) echo 2026-12-13T23:59:55Z ;;
+esac
+fi
+""",
+                "collector": """echo "$4 $6" >>"$FIXTURE/invocations"
+if [[ -e "$FIXTURE/rotated" ]]; then touch "$FIXTURE/maintenance"
+else touch "$FIXTURE/rotated"; fi
+""",
+            }
+            for name, script in scripts.items():
+                path = root / name
+                path.write_text("#!/bin/bash\n" + script)
+                path.chmod(0o755)
+            proc = subprocess.run(["bash", Path(__file__).with_name("v3_collect_development.sh"),
+                                   root / "collector", root], capture_output=True, text=True, timeout=10,
+                                  env={**os.environ, "FIXTURE": str(root), "PATH": f"{root}:{os.environ['PATH']}"})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            first, second = (line.split() for line in (root / "invocations").read_text().splitlines())
+            self.assertRegex(first[0], r"^kraken-v3-dev-20261213T235955Z-")
+            self.assertRegex(second[0], r"^kraken-v3-dev-20261214T000000Z-")
+            self.assertEqual([first[1], second[1]], ["5s", "86400s"])
+
 
 if __name__ == "__main__":
     unittest.main()

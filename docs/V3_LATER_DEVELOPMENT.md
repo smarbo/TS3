@@ -73,4 +73,6 @@ go build -o /path/to/v3train ./cmd/v3train
 
 The checkpoint runner audits the saved output independently after fitting. To repeat verification without fitting, run `python tools/v3_development_audit.py data/checkpoints/v3-002-7d/result`. The auditor checks the exact joined bytes, source and endpoint provenance, effective sample counts, UTC folds and the ordered membership hashes recomputed under purge and embargo.
 
+The device has checkpoint follow-ups for December 20 and January 22. They check the archive inventory before opening and stop after the respective audited result. A simulated UTC rollover fixture verifies a five-second end-of-day close followed by a fresh identity and a 24-hour duration. Separate fixtures verify low-disk close and the restart threshold.
+
 During the pre-checkpoint rollout at 22:56 UTC on December 12, the initial partial run closed at ordinal 195,109. Its V0-only parity replay passed, Windows verified the archive, and the server acknowledged and synced hot-file release. An independent restore and Windows V0 replay reproduced the Linux result. The successor `kraken-v3-dev-20261212T225652Z-6e20a150-c812-4d41-8baa-f5a8de009904` started from a fresh epoch. The initial partial run ended before the V3-002 calendar window. Operational rollouts and parity audits do not open development outcomes.
