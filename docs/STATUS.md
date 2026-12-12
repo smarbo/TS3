@@ -12,6 +12,8 @@ The independent methodology audit and prospective V3-002 development schedule ar
 
 The pre-checkpoint operational audit separated V0 archive parity from V3 outcomes. Archive status and Windows transfers are label-free. The research exporter and trainer enforce the two registered UTC opening boundaries, and the Windows checkpoint runner records the archive inventory before producing any rows. The first production partial run was verified and released to Windows at ordinal 195,109. Restoring it and independently replaying on Windows reproduced the Linux V0 parity result. This run ended before the registered development window.
 
+The supervisor now also closes a run at 8 GiB of reported evidence so Windows can archive chunks within a busy day. During pre-window rollout, the outgoing recorder tripped its availability watchdog and stopped at ordinal 369,114. The incomplete files remain on the server. The successor began before the registered window, recorded the predecessor gap, and reached healthy state in a new epoch. No research outcomes were opened.
+
 ## Implemented
 
 - Typed raw and canonical events, exact decimal normalization, canonical JSON, receipt/admission/usable timestamp separation, ordered ticks, clock-break detection, and epoch barriers.

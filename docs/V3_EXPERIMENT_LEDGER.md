@@ -10,6 +10,8 @@ V3-002 is prospectively registered in [Later V3 development](V3_LATER_DEVELOPMEN
 
 **2026-12-12 storage rotation safeguard.** Growth seen in the partial pre-window capture could exhaust the server's hot-space allowance within a busy day. Before the registered development window, an 8 GiB active-run threshold was added alongside UTC-midnight rotation. The collector closes and preserves a complete chunk for verification, and the successor uses a fresh capture identity. The separate 10 GiB disk stop and 14 GiB restart thresholds remain in force. Additional run boundaries are handled by the existing warm-up, censor and overlap rules. No later outcomes or model criteria were used.
 
+**2026-12-12 pre-window watchdog recovery.** The outgoing collector withdrew availability at 23:18:24 UTC and left an incomplete 369,114-ordinal capture on the server. After confirming the process had stopped and the collection lock was free, the new supervisor started a fresh run at 23:19:52 UTC. It recorded the predecessor gap and became healthy in a new epoch. The incomplete run is retained and remains ineligible for archival release.
+
 Created 2026-10-02 before V3 modelling outcomes. The accepted V0/V1/V2 tape is exposed development data. Every completed experiment, including losing/failed runs, must be appended with commit, dataset hash, schema, target, exact folds/purge/embargo, model, parameters, primary and secondary metrics, fixed costs, result and disposition.
 
 | ID | Predeclared experiment | Status |
