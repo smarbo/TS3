@@ -57,7 +57,8 @@ Use the Windows checkpoint runner from a clean analysis build to capture the ful
 
 ```powershell
 $key = Join-Path $env:USERPROFILE '.ssh/dispatch_ai_elitedesk_ed25519'
-python tools/v3_checkpoint.py --days 7 --key $key --archive data/windows-development-archive `
+$python = Join-Path $env:USERPROFILE 'AppData/Local/Python/bin/python.exe'
+& $python tools/v3_checkpoint.py --days 7 --key $key --archive data/windows-development-archive `
   --dataset data/checkpoint-tools/v3dataset.exe --trainer data/checkpoint-tools/v3train.exe --output data/checkpoints
 ```
 
@@ -73,7 +74,7 @@ go build -o /path/to/v3train ./cmd/v3train
 
 `rows.jsonl` contains the canonical chronological union. `dataset.json` binds its exact bytes and the ordered source report, manifest and row hashes to the checkpoint boundaries. `report.json` binds the exact union manifest SHA, toolchain and training revision. Reports carry per-run health, per-UTC-date decision/eligibility/paired counts and censor reasons. The historical single-run CLI remains available for the archived V3-001 replication.
 
-The checkpoint runner audits the saved output independently after fitting. To repeat verification without fitting, run `python tools/v3_development_audit.py data/checkpoints/v3-002-7d/result`. The auditor checks joined bytes, source and endpoint provenance to nanosecond precision, effective sample counts and UTC fold membership. It recomputes training-only feature means and scales, checks that the fitted parameters are stationary under their registered penalties, and reproduces OOF log loss, Brier scores and diagnostic calibration buckets. The saved parameters serve reproducibility and remain development-only.
+The checkpoint runner audits the saved output independently after fitting. To repeat verification without fitting, use the Windows Python path above and run `& $python tools/v3_development_audit.py data/checkpoints/v3-002-7d/result`. The auditor checks joined bytes, source and endpoint provenance to nanosecond precision, effective sample counts and UTC fold membership. It recomputes training-only feature means and scales, checks that the fitted parameters are stationary under their registered penalties, and reproduces OOF log loss, Brier scores and diagnostic calibration buckets. The saved parameters serve reproducibility and remain development-only.
 
 The device has checkpoint follow-ups for December 20 and January 22. They check the archive inventory before opening and stop after the respective audited result. The 40-day follow-ups can continue through January 31, allowing time for the per-run replay exports. A simulated UTC rollover fixture verifies a five-second end-of-day close followed by a fresh identity and a 24-hour duration. Separate fixtures verify low-disk close and the restart threshold.
 
@@ -84,7 +85,7 @@ From the Windows checkout, first check archive readiness and the registered UTC 
 ```powershell
 $days = 40
 $key = Join-Path $env:USERPROFILE '.ssh/dispatch_ai_elitedesk_ed25519'
-$python = Join-Path $env:LOCALAPPDATA 'Python/bin/python.exe'
+$python = Join-Path $env:USERPROFILE 'AppData/Local/Python/bin/python.exe'
 $script = (Get-Item tools/v3_checkpoint.py).FullName
 $argsText = '-B "{0}" --days {1} --key "{2}" --archive data/windows-development-archive --dataset data/checkpoint-tools/v3dataset.exe --trainer data/checkpoint-tools/v3train.exe --output data/checkpoints' -f $script,$days,$key
 $pattern = '--days\s+{0}(?:\s|$)' -f $days
@@ -101,7 +102,7 @@ if ($running) {
 }
 ```
 
-Use the process lookup above and read the latest attempt logs with `Get-ChildItem data/checkpoints/logs -Filter "v3-002-${days}d-*" | Sort-Object LastWriteTime -Descending | Select-Object -First 2 | Get-Content -Tail 10`. A live worker can take time to restore and replay a full capture between progress lines. A completed, audited result has `validation-receipt.json` under its checkpoint directory.
+Use the process lookup above and read the latest attempt logs with `Get-ChildItem data/checkpoints/logs -Filter "v3-002-${days}d-*" | Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 10 }`. A live worker can take time to restore and replay a full capture between progress lines. A completed, audited result has `validation-receipt.json` under its checkpoint directory.
 
 During the pre-checkpoint rollout at 22:56 UTC on December 12, the initial partial run closed at ordinal 195,109. Its V0-only parity replay passed, Windows verified the archive, and the server acknowledged and synced hot-file release. An independent restore and Windows V0 replay reproduced the Linux result. The successor `kraken-v3-dev-20261212T225652Z-6e20a150-c812-4d41-8baa-f5a8de009904` started from a fresh epoch. The initial partial run ended before the V3-002 calendar window. Operational rollouts and parity audits do not open development outcomes.
 
