@@ -132,6 +132,7 @@ type developmentResult struct {
 	GoVersion          string                      `json:"go_version"`
 	Rows               int                         `json:"rows"`
 	DaysWithRows       int                         `json:"days_with_rows"`
+	EffectiveDays      int                         `json:"effective_days"`
 	Effective          int                         `json:"effective_episodes"`
 	EffectivePositive  int                         `json:"effective_positive"`
 	Folds              []dailyFit                  `json:"folds"`
@@ -216,7 +217,7 @@ func developmentDiagnostics(rows []v3.Row, scores map[string][]float64, selected
 	return result, scenarios
 }
 
-func fitDevelopment(rows []v3.Row, folds []v3.Fold, calibrationStart time.Time) (developmentResult, error) {
+func developmentCoverage(rows []v3.Row) developmentResult {
 	result := developmentResult{
 		Revision: revision(), GoVersion: runtime.Version(), Rows: len(rows),
 		Calibration: map[string]calibrationCheck{},
@@ -227,13 +228,20 @@ func fitDevelopment(rows []v3.Row, folds []v3.Fold, calibrationStart time.Time) 
 		dates[row.DecisionTime.UTC().Format(time.DateOnly)] = true
 	}
 	result.DaysWithRows = len(dates)
+	effectiveDates := map[string]bool{}
 	for _, i := range v3.NonoverlapIndices(rows) {
 		result.Effective++
+		effectiveDates[rows[i].DecisionTime.UTC().Format(time.DateOnly)] = true
 		if rows[i].DepthUp {
 			result.EffectivePositive++
 		}
 	}
+	result.EffectiveDays = len(effectiveDates)
+	return result
+}
 
+func fitDevelopment(rows []v3.Row, folds []v3.Fold, calibrationStart time.Time) (developmentResult, error) {
+	result := developmentCoverage(rows)
 	var allValidation []v3.Row
 	allScores := map[string][]float64{}
 	oof := map[string][]v3.OOFPrediction{}
@@ -405,20 +413,18 @@ func checkCalibration(oof []v3.OOFPrediction, boundary time.Time) calibrationChe
 }
 
 func runDevelopment(dirs []string, start time.Time, days int, out string) error {
-	end := start.AddDate(0, 0, days)
-	if _, err := v3.MultiDayFolds(nil, start, days); err != nil {
+	end, err := v3.OpenDevelopmentWindow(start, days, time.Now())
+	if err != nil {
 		return err
-	}
-	// Synthetic fixtures can use a past checkpoint. Real checkpoints cannot
-	// be opened early, even when every supplied input has completed.
-	if time.Now().Before(end) {
-		return errors.New("development checkpoint calendar window is still open")
 	}
 	var inputs []inputRows
 	for _, dir := range dirs {
 		rows, report, err := readDataset(dir)
 		if err != nil {
 			return fmt.Errorf("%s: %w", dir, err)
+		}
+		if report.Development == nil || report.Development.CheckpointDays != days {
+			return fmt.Errorf("%s: export is not bound to the requested checkpoint", dir)
 		}
 		inputs = append(inputs, inputRows{report, rows})
 	}
@@ -430,9 +436,15 @@ func runDevelopment(dirs []string, start time.Time, days int, out string) error 
 	if err != nil {
 		return err
 	}
-	result, err := fitDevelopment(rows, folds, start.AddDate(0, 0, 10))
-	if err != nil {
-		return err
+	result := developmentCoverage(rows)
+	if days == 40 && (result.EffectiveDays < 30 || result.Effective < 1000 ||
+		result.EffectivePositive < 200 || result.Effective-result.EffectivePositive < 200) {
+		result.Disposition = "INSUFFICIENT_DEVELOPMENT_EPISODES_OR_CLASSES_NO_TRADE"
+	} else {
+		result, err = fitDevelopment(rows, folds, start.AddDate(0, 0, 10))
+		if err != nil {
+			return err
+		}
 	}
 	staging, err := os.MkdirTemp(filepath.Dir(out), ".v3-development-")
 	if err != nil {

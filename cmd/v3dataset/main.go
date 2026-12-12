@@ -109,9 +109,21 @@ func run() error {
 	runID := flag.String("run", "", "source run ID")
 	out := flag.String("out", "", "new V3 output directory")
 	development := flag.Bool("development", false, "verify a later development run against the live journals and avoid writing duplicate V0 journals")
+	days := flag.Int("checkpoint-days", 0, "registered development checkpoint (7 or 40)")
 	flag.Parse()
 	if *runID == "" || *out == "" || strings.Contains(*out, "..") {
 		return errors.New("-run and a non-traversing -out are required")
+	}
+	var start, end time.Time
+	if *development {
+		start, _ = time.Parse(time.DateOnly, v3.DevelopmentStartDate)
+		var err error
+		end, err = v3.OpenDevelopmentWindow(start, *days, time.Now())
+		if err != nil {
+			return err
+		}
+	} else if *days != 0 {
+		return errors.New("-checkpoint-days requires -development")
 	}
 	if _, err := os.Stat(*out); !os.IsNotExist(err) {
 		return fmt.Errorf("V3 output directory must not exist: %s", *out)
@@ -138,7 +150,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		dev = &v3.DevelopmentRun{Capture: live, Days: map[string]v3.DayCounts{}}
+		dev = &v3.DevelopmentRun{Capture: live, Days: map[string]v3.DayCounts{}, CheckpointDays: *days}
 	}
 	src, err := replay.Open(*dir, *runID, false)
 	if err != nil {
@@ -218,7 +230,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if raw.Kind != domain.ClockTick {
+		if raw.Kind != domain.ClockTick || (dev != nil && !raw.UsableFromTime.Before(end)) {
 			continue
 		}
 		quote := p.Quote()
@@ -232,7 +244,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if intent == nil {
+		if intent == nil || (dev != nil && intent.AsOfTime.Before(start)) {
 			continue
 		}
 		if err := addCanonical(hV2, intent); err != nil {
@@ -274,6 +286,9 @@ func run() error {
 	}
 	if dev != nil {
 		dev.FirstUsable, dev.LastUsable = firstUsable, lastUsable
+		if !firstUsable.Before(end) || lastUsable.Before(start) {
+			return errors.New("capture does not intersect this checkpoint")
+		}
 		for name, expected := range map[string]string{"normalized.jsonl": nh, "state.jsonl": sh} {
 			got, err := hashFile(filepath.Join(*dir, *runID, name))
 			if err != nil {

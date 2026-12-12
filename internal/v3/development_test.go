@@ -30,3 +30,20 @@ func TestMultiDayFoldGlobalPurgeAndEmbargo(t *testing.T) {
 		t.Fatalf("embargo or missing date misrepresented: %+v", folds[2])
 	}
 }
+
+func TestOpenDevelopmentWindowRejectsEarlyOrUnregisteredOpening(t *testing.T) {
+	start := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	for _, days := range []int{7, 40} {
+		end := start.AddDate(0, 0, days)
+		if _, err := OpenDevelopmentWindow(start, days, end.Add(-time.Nanosecond)); err == nil {
+			t.Fatalf("%d-day gate opened early", days)
+		}
+		got, err := OpenDevelopmentWindow(start, days, end)
+		if err != nil || !got.Equal(end) {
+			t.Fatalf("checkpoint %d failed at its UTC boundary: %v", days, err)
+		}
+	}
+	if _, err := OpenDevelopmentWindow(start.AddDate(0, 0, -1), 7, start.AddDate(0, 0, 7)); err == nil {
+		t.Fatal("backdated checkpoint was accepted")
+	}
+}

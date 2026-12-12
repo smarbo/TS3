@@ -35,25 +35,36 @@ df -h "$d"
 
 Target UTC midnight with graceful daily rotation and allow the recorder its normal shutdown. Rotations incur a short gap and fresh warm-up. An interrupt triggers a clean close where possible. An unexpected collector failure is retried with a fresh identity after 60 seconds. Interrupted files remain for recovery and incident reporting. The disk guard polls every ten seconds and closes capture around 10 GiB free. The Windows archive job checks for completed clean captures and can resume the supervisor once at least 14 GiB is free.
 
-The server archive helper independently verifies the committed prefix, manifest, durable high-water marks, normalized/state parity and exact row hashes using `v3dataset -development`. Hash-only replay keeps the canonical processing path and avoids writing a second large set of V0 journals. A compressed archive preserves raw segments, live journals, manifest, collector log, and the small audited dataset. Every member is checked against its indexed length and SHA-256 on Windows before the server acknowledges the archive and releases the indexed hot copies. The server retains receipts, run indexes and audited dataset exports in `~/prj/TS3-development/archive-receipts/`. Incomplete or audit-failing captures stay on the server for investigation.
+The archive helper uses **V0-only** `replay -hash-only`. It verifies the full committed prefix, manifest, durable high-water marks, and normalized/state parity. No label or feature export runs during collection or archival. Each compressed archive preserves the raw segments, live journals, manifest, collector log, and a parity stamp. The Windows worker verifies the indexed length and SHA-256 of every member. The server validates the member allowlist and rehashes every hot file before writing the acknowledgment and releasing the hot files. The server syncs the capture root before marking release complete. A replay failure or incomplete capture leaves its files on the hot volume for investigation. The server retains receipts, indexes and parity stamps in `~/prj/TS3-development/archive-receipts/`.
 
-The deployed analysis binary and archive helper come from `2aa264c625bd7b41a3ada01ab767fd468c9e8b15`. On the Windows PC, the archive is in `data/windows-development-archive` relative to the fresh checkout. Task Scheduler runs **TS3 V3 Development Archive** every 30 minutes when the PC is awake, signed in and able to reach the server. The task's initial invocation completed successfully while the first production run was still active. An isolated 20-second public smoke passed server replay, Windows transfer, per-file hash verification and acknowledged hot-file release. That engineering smoke is outside V3-002. Check status in PowerShell:
+On the Windows PC, the archive is in `data/windows-development-archive` relative to the fresh checkout. Task Scheduler runs **TS3 V3 Development Archive** every 30 minutes while the PC is awake, signed in, and able to reach the server. If the PC is offline, the collector continues on server storage until the disk guard closes it. Capture can resume with a fresh run ID after archives release enough storage to reach 14 GiB free. Disk stops and reconnects are recorded and can reduce checkpoint coverage. Check status in PowerShell from the checkout:
 
 ```powershell
 Get-ScheduledTaskInfo -TaskName 'TS3 V3 Development Archive'
 Get-Content data/windows-development-archive/transfer.log -Tail 20
+$key = Join-Path $env:USERPROFILE '.ssh/dispatch_ai_elitedesk_ed25519'
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i $key 192.168.1.162 python3 '~/prj/TS3-development/archive-server.py' status |
+  ConvertFrom-Json | ConvertTo-Json -Depth 5
 ```
 
-To intentionally stop collection for maintenance, pause the Windows archive task first so it cannot restart the supervisor, then send TERM to the supervisor PID inside tmux. For an incomplete recording, follow the recovery path in [the V0 runbook](V0_RUNBOOK.md) before attempting manual recovery. Keep the accepted September capture at its existing path.
+To pause collection, create `~/prj/TS3-development/maintenance`. The supervisor closes the collector on its next disk check and the archive worker can still drain completed runs. Remove the marker to allow the next Windows archive task to resume capture. For an incomplete recording, follow the recovery path in [the V0 runbook](V0_RUNBOOK.md). Keep the accepted September capture at its existing path.
 
 ## Reproduce a development checkpoint
 
-Use a common clean analysis revision for all exports. Include every closed clean run intersecting the checkpoint window for which the archive audit passes. Keep missing/incomplete dates visible in the report, and reconcile any omitted run against the server capture and archive ledger. Multiple input directories may be supplied in any order. The trainer rejects capture overlap, repeated run identities or manifest hashes, duplicated paired decision minutes, incompatible configs and boundary-crossing rows.
+Use the Windows checkpoint runner from a clean analysis build to capture the full server archive inventory before labels are generated. It waits for any intersecting completed capture still being archived, records incomplete omissions, binds selected inputs to their receipts and the binaries to exact digests, and restores one run at a time. The exporter and trainer separately refuse unregistered or premature openings. The exporter only forms decisions on or after the first registered UTC date and processes research ticks strictly before the checkpoint end. The 40-day trainer checks the effective-day, episode and class floors before fitting a model. Multiple input directories may be supplied in any order. The trainer rejects capture overlap, repeated run identities or manifest hashes, duplicated paired decision minutes, incompatible configs and boundary-crossing rows.
+
+```powershell
+$key = Join-Path $env:USERPROFILE '.ssh/dispatch_ai_elitedesk_ed25519'
+python tools/v3_checkpoint.py --days 7 --key $key --archive data/windows-development-archive `
+  --dataset data/checkpoint-tools/v3dataset.exe --trainer data/checkpoint-tools/v3train.exe --output data/checkpoints
+```
+
+Use `--days 40` only for the registered January checkpoint. Each completed result is reused by the runner on repeated invocation. On Linux the lower-level commands are:
 
 ```sh
 go build -o /path/to/v3dataset ./cmd/v3dataset
 go build -o /path/to/v3train ./cmd/v3train
-/path/to/v3dataset -development -dir /path/to/captured -run RUN_ID -out /path/to/new-export
+/path/to/v3dataset -development -checkpoint-days 7 -dir /path/to/captured -run RUN_ID -out /path/to/new-export
 /path/to/v3train -development-start 2026-12-13 -development-days 7 \
   -dataset /path/to/first-export -dataset /path/to/second-export -out /path/to/new-checkpoint
 ```

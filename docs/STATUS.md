@@ -10,6 +10,8 @@ The official V0 source commit is `d26241151331795cf5005ba09d5f176d1efb6b22` on `
 
 The independent methodology audit and prospective V3-002 development schedule are in [Later V3 development](V3_LATER_DEVELOPMENT.md). The public collector is running on `smarbo-elite` from the verified V3 GitHub revision in a separate data root. The accepted September tape's three archived digests matched. No later development results have been opened. Sealed validation remains pending a candidate and a separate subsequent chronology.
 
+The pre-checkpoint operational audit separated V0 archive parity from V3 outcomes. Archive status and Windows transfers are label-free. The research exporter and trainer enforce the two registered UTC opening boundaries, and the Windows checkpoint runner records the archive inventory before producing any rows.
+
 ## Implemented
 
 - Typed raw and canonical events, exact decimal normalization, canonical JSON, receipt/admission/usable timestamp separation, ordered ticks, clock-break detection, and epoch barriers.

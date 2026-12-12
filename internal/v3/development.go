@@ -11,6 +11,19 @@ import (
 )
 
 const DevelopmentProtocol = "v3.development.utc.v1"
+const DevelopmentStartDate = "2026-12-13"
+
+func OpenDevelopmentWindow(start time.Time, days int, now time.Time) (time.Time, error) {
+	registered, _ := time.Parse(time.DateOnly, DevelopmentStartDate)
+	if !registered.Equal(start) || (days != 7 && days != 40) {
+		return time.Time{}, errors.New("only the registered V3-002 checkpoint windows can be opened")
+	}
+	end := registered.AddDate(0, 0, days)
+	if now.Before(end) {
+		return time.Time{}, errors.New("registered development checkpoint calendar window is still open")
+	}
+	return end, nil
+}
 
 type DayCounts struct {
 	Decisions int `json:"decisions"`
@@ -19,6 +32,7 @@ type DayCounts struct {
 }
 
 type DevelopmentRun struct {
+	CheckpointDays       int                  `json:"checkpoint_days"`
 	FirstUsable          time.Time            `json:"first_usable"`
 	LastUsable           time.Time            `json:"last_usable"`
 	Capture              soakreport.Report    `json:"capture"`

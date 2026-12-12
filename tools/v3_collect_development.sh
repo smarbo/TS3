@@ -17,12 +17,18 @@ stop() {
     if [[ -n "$child" ]]; then
         kill -TERM "$child" 2>/dev/null || true
         wait "$child" || true
+        child=
     fi
     exit "$1"
 }
 trap 'stop 0' INT TERM HUP
+trap 'stop $?' EXIT
 
 while :; do
+    if [[ -f "$root/maintenance" ]]; then
+        echo "$(date -u -Is) collection paused for maintenance" >&2
+        stop 0
+    fi
     free_kib=$(df -Pk "$root" | awk 'NR == 2 {print $4}')
     if (( free_kib < reserve_kib )); then
         echo "$(date -u -Is) stopped at the development disk reserve" >&2
@@ -35,17 +41,24 @@ while :; do
     fi
     echo "$run" >"$root/current-run.tmp"
     mv "$root/current-run.tmp" "$root/current-run"
+    echo "$(date -u -Is) starting $run for ${seconds}s" >&2
     "$collector" -dir "$root" -run "$run" -duration "${seconds}s" >"$root/$run.log" 2>&1 &
     child=$!
     while kill -0 "$child" 2>/dev/null; do
         sleep 10
+        if [[ -f "$root/maintenance" ]]; then
+            echo "$(date -u -Is) closing $run for maintenance" >&2
+            stop 0
+        fi
         free_kib=$(df -Pk "$root" | awk 'NR == 2 {print $4}')
         if (( free_kib < reserve_kib )); then
             echo "$(date -u -Is) closing $run at the development disk reserve" >&2
             stop 1
         fi
     done
-    if ! wait "$child"; then
+    if wait "$child"; then
+        echo "$(date -u -Is) $run closed" >&2
+    else
         echo "$(date -u -Is) $run failed, preserving files before retry" >&2
         sleep 60
     fi

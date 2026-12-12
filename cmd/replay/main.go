@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"ts3/internal/processor"
 	"ts3/internal/progress"
@@ -48,6 +49,7 @@ func run() error {
 	dir := flag.String("dir", "data", "raw recording directory")
 	runID := flag.String("run", "", "run ID")
 	out := flag.String("out", "", "output directory")
+	hashOnly := flag.Bool("hash-only", false, "verify canonical replay without writing derived journals")
 	paced := flag.Bool("paced", false, "pace by recorded logical time")
 	stepped := flag.Bool("step", false, "wait for Enter before each recorded event")
 	through := flag.Uint64("through", 0, "apply only through this committed ordinal; 0 applies the full prefix")
@@ -59,6 +61,9 @@ func run() error {
 	if *runID == "" {
 		return fmt.Errorf("-run required")
 	}
+	if *hashOnly && *out != "" {
+		return fmt.Errorf("-hash-only does not accept an output directory")
+	}
 	if *out == "" {
 		*out = filepath.Join(*dir, *runID+"-replay")
 	}
@@ -67,13 +72,17 @@ func run() error {
 		return err
 	}
 	defer src.Close()
-	p, err := processor.New(*out, false)
-	if err != nil {
-		return err
+	p := processor.NewHashReplay()
+	if !*hashOnly {
+		p, err = processor.New(*out, false)
+		if err != nil {
+			return err
+		}
 	}
 	defer p.Close()
 	ctx := context.Background()
 	input := bufio.NewReader(os.Stdin)
+	var firstUsable, lastUsable time.Time
 	for {
 		r, err := src.Next(ctx)
 		if err == io.EOF {
@@ -84,6 +93,15 @@ func run() error {
 		}
 		if *through > 0 && r.Ordinal > *through {
 			continue
+		}
+		if *hashOnly {
+			if r.UsableFromTime.Before(lastUsable) {
+				return fmt.Errorf("usable time regressed at ordinal %d", r.Ordinal)
+			}
+			if firstUsable.IsZero() {
+				firstUsable = r.UsableFromTime
+			}
+			lastUsable = r.UsableFromTime
 		}
 		if *stepped {
 			fmt.Fprintf(os.Stderr, "ordinal %d: press Enter to apply\n", r.Ordinal)
@@ -112,7 +130,12 @@ func run() error {
 		LiveProgressError string        `json:"live_progress_error,omitempty"`
 		RecoveredManifest bool          `json:"recovered_manifest,omitempty"`
 		LiveParity        *parityReport `json:"live_parity,omitempty"`
+		FirstUsable       *time.Time    `json:"first_usable,omitempty"`
+		LastUsable        *time.Time    `json:"last_usable,omitempty"`
 	}{RunID: *runID, ProcessedOrdinal: p.Last(), NormalizedSHA256: nh, StateSHA256: sh, Raw: src.Report()}
+	if *hashOnly && !firstUsable.IsZero() {
+		report.FirstUsable, report.LastUsable = &firstUsable, &lastUsable
+	}
 	live, liveErr := progress.Recover(filepath.Join(*dir, *runID, "progress.jsonl"))
 	if liveErr == nil {
 		report.LiveProgress = live
